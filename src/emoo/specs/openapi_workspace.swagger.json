@@ -1,0 +1,90 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "emoo 工作区 OpenAPI",
+    "version": "1.0.0",
+    "description": "工作区信息接口：外皮/定制首页的品牌展示数据源（名称、logo、主题色）。",
+    "contact": { "name": "emoo", "url": "https://open.emooai.com" }
+  },
+  "servers": [
+    { "url": "http://localhost:8000/open-api/v1", "description": "本地开发" },
+    { "url": "https://app.emooai.com/open-api/v1", "description": "SaaS 生产" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": { "type": "http", "scheme": "bearer", "description": "Access Token 或 API Key（emoo_ 开头），格式：Bearer <token>" }
+    },
+    "schemas": {
+      "WorkspaceInfo": {
+        "type": "object",
+        "description": "工作区信息（品牌展示字段）",
+        "properties": {
+          "workspace_id": { "type": "integer", "description": "工作区 id" },
+          "company_name": { "type": "string", "description": "工作区名称" },
+          "logo_url": { "type": "string", "description": "logo（标准尺寸，签名 URL）" },
+          "logo_url_large": { "type": "string", "nullable": true, "description": "logo（大尺寸，未设置为 null）" },
+          "primary_color": { "type": "string", "description": "主题色（#RRGGBB，外皮配色跟随）" }
+        },
+        "required": ["workspace_id", "company_name", "primary_color"]
+      },
+      "WorkspaceResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/WorkspaceInfo" }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "业务错误响应（HTTP 状态 200，错误码在 body.code）",
+        "properties": {
+          "code": { "type": "integer" },
+          "message": { "type": "string" },
+          "data": { "type": "object", "nullable": true }
+        }
+      },
+      "UnauthorizedResponse": {
+        "type": "object",
+        "description": "认证失败（4084）",
+        "properties": {
+          "code": { "type": "integer", "example": 4084 },
+          "message": { "type": "string", "example": "invalid_open_api_user_id" },
+          "data": { "type": "object", "nullable": true }
+        }
+      }
+    }
+  },
+  "security": [{ "BearerAuth": [] }],
+  "tags": [
+    { "name": "工作区", "description": "工作区信息" }
+  ],
+  "paths": {
+    "/workspace": {
+      "get": {
+        "tags": ["工作区"],
+        "summary": "获取工作区信息",
+        "description": "返回当前 OAuth Client 授权工作区的品牌展示字段（名称/logo/主题色），供外皮顶栏与整体配色使用。",
+        "operationId": "getWorkspace",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/WorkspaceResponse" },
+                "example": {
+                  "code": 200, "message": "success",
+                  "data": { "workspace_id": 1, "company_name": "某某科技有限公司", "logo_url": "https://oss.example.com/logo.png?sig=...", "logo_url_large": null, "primary_color": "#7C5CFC" }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    }
+  }
+}

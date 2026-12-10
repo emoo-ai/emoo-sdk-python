@@ -1,0 +1,1858 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "emoo 工作项 OpenAPI",
+    "version": "2.7.0",
+    "description": "统一工作项：首页待办与消息已合并，自建 TODO 与外部系统推送的消息在同一个列表里管理。\n\n**两类入口**：\n\n- **个人管理**（`/work_item*`）：操作调用者本人的工作项与 Tag。内容层（content / due_at / 删除）仅 `self` 来源可操作，推送项传入会被拒绝（4015）；态度层（标签 / 状态 / 稍后提醒）全来源可操作。私人数据——仅操作当前认证用户本人（access_token 或 API Key 绑定用户）的数据，不接受 user 标识入参。\n- **消息推送与回调**（`/message*`）：外部系统给工作区用户推送消息，落地为 `source=push` 的工作项并实时提醒；带 `thread_key` 幂等（同 key 重推刷新内容并浮回，**重推即复活**——已核销/勾掉的条目重推后回到待处理），支持 `DELETE /message` 单条删除及 `DELETE /message/batch` 批量删除失效推送待办（每条按 thread_key + 收件人配对，不记完成；1～50 条，逐项返回结果、每项独立事务、不整体原子，每次批量请求消耗 1 次请求额度）；配套三件套：`POST /message/batch` 批量推送（≤50 条/次，逐条校验落库、逐条返回结果，不整体原子，每次请求消耗 1 次请求额度）、`POST /message/status` 按 `thread_keys`（≤100）批量核销/复活、`POST /message/status/query` 对账查询（返回各收件人 status/has_read/done_source，`done_source` 区分源侧核销与用户个人勾掉）。\n\n**权限**：OAuth Client（服务身份）默认放行——client 归属 workspace 即可，无需用户身份与 WS_MESSAGE ADD；API Key 调用需绑定用户具备 WS_MESSAGE ADD 权限；限流（429/4154）对两类身份均生效。\n\n**时间字段**：入参一律 ISO 8601，带偏移量按绝对时刻解析（`Z`=UTC、`+08:00`=北京时间），建议始终带偏移量；不带偏移量按服务器时区（Asia/Shanghai）解释，不建议。响应中的时间字段统一 UTC（`Z` 或 `+00:00` 后缀，二者等价）。",
+    "contact": { "name": "emoo", "url": "https://open.emooai.com" }
+  },
+  "servers": [
+    { "url": "http://localhost:8000/open-api/v1", "description": "本地开发" },
+    { "url": "https://app.emooai.com/open-api/v1", "description": "SaaS 生产" }
+  ],
+  "security": [{ "BearerAuth": [] }],
+  "tags": [
+    { "name": "工作项/个人管理", "description": "本人工作项的增删改查、列表" },
+    { "name": "工作项/标签", "description": "本人 Tag 的增删改查、列表、排序。Tag 属于用户而非某类工作项：自建与外部推送的工作项都可打标签（态度层，全来源可改）" },
+    { "name": "工作项/消息推送与回调", "description": "外部系统推送消息（落地为统一工作项）与 thread_key 核销/复活回调" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": { "type": "http", "scheme": "bearer", "description": "Access Token 或 API Key（emoo_ 开头），格式：Bearer <token>" }
+    },
+    "parameters": {
+      "ItemId": {
+        "name": "item_id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer", "minimum": 1 },
+        "description": "工作项 id"
+      },
+      "TagId": {
+        "name": "tag_id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer", "minimum": 1 },
+        "description": "Tag id"
+      }
+    },
+    "schemas": {
+      "Tag": {
+        "type": "object",
+        "description": "工作项 Tag",
+        "properties": {
+          "id": { "type": "integer", "description": "Tag id" },
+          "name": { "type": "string", "description": "Tag 名称" },
+          "color": { "type": "string", "description": "Tag 颜色（如 #FFFFFF）" },
+          "order": { "type": "integer", "description": "排序值，按 order 升序" }
+        }
+      },
+      "WorkItem": {
+        "type": "object",
+        "description": "工作项对象（自建 TODO 与外部推送项统一结构）",
+        "properties": {
+          "id": { "type": "integer", "description": "工作项 id" },
+          "source": { "type": "string", "enum": ["self", "push"], "description": "来源：self=用户自建（内容层可编辑）；push=外部系统/Agent 推送（内容层只读，归推送方）" },
+          "files": { "$ref": "#/components/schemas/DeliveredFiles" },
+          "content": { "type": "string", "description": "内容：自建项为普通文本（最多 500 字）；推送项在列表和更新响应中为自动生成的纯文本预览（去 Markdown、合并空白后最多 500 字），完整原文保留供页面展开读取" },
+          "from_title": { "type": "string", "nullable": true, "description": "推送项的来源标题（self 项为 null）" },
+          "from_image_url": { "type": "string", "nullable": true, "description": "推送项的来源图片 URL，缺省取 workspace 默认 logo（self 项为 null）" },
+          "detail_link": { "type": "string", "nullable": true, "description": "推送项的详情链接（self 项为 null）" },
+          "thread_key": { "type": "string", "nullable": true, "description": "推送方业务单据 id（如审批单号）；同 (workspace, user, thread_key) 只保留一条，`POST /message/status` 按它核销/复活（self 项为 null）" },
+          "due_at": { "type": "string", "format": "date-time", "nullable": true, "description": "截止时间" },
+          "remind_at": { "type": "string", "format": "date-time", "nullable": true, "description": "稍后提醒时间" },
+          "status": { "type": "string", "enum": ["pending", "done"], "description": "状态：pending=待处理；done=已完成（推送项勾选完成=清出我的列表，不回写源系统）" },
+          "done_at": { "type": "string", "format": "date-time", "nullable": true, "description": "完成时间（未完成为 null）" },
+          "has_read": { "type": "boolean", "description": "是否已读（推送项初始未读，自建项恒为已读）" },
+          "tag_id": { "type": "integer", "nullable": true, "description": "关联 Tag id（无 Tag 时为 null）" },
+          "tag_info": {
+            "allOf": [{ "$ref": "#/components/schemas/Tag" }],
+            "nullable": true,
+            "description": "Tag 详情（无 Tag 时为 null）"
+          },
+          "ws_agent_key": { "type": "string", "nullable": true, "description": "Agent 推送项关联的 Agent 标识（非 agent 推送为 null）" },
+          "chat_id": { "type": "integer", "nullable": true, "description": "Agent 推送项关联的对话 id（非 agent 推送为 null）" },
+          "chat_message_id": { "type": "integer", "nullable": true, "description": "Agent 推送项关联的对话消息 id（非 agent 推送为 null）" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CreateWorkItemRequest": {
+        "type": "object",
+        "required": ["content"],
+        "properties": {
+          "content": { "type": "string", "maxLength": 500, "description": "工作项内容（仅可创建 self 来源）" },
+          "due_at": { "type": "string", "format": "date-time", "nullable": true, "description": "截止时间，可选" },
+          "tag_id": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "description": "关联 Tag id；不传或传 0/null 表示不关联。Tag 必须属于当前用户，否则 4012"
+          }
+        }
+      },
+      "UpdateWorkItemRequest": {
+        "type": "object",
+        "description": "部分更新请求体。仅传需要修改的字段。内容层（content/due_at）仅 self 来源可改，推送项传入返回 4015；态度层（tag_id/status/remind_at）全来源可改。",
+        "properties": {
+          "content": { "type": "string", "maxLength": 500, "description": "仅 self 来源可改" },
+          "due_at": { "type": "string", "format": "date-time", "nullable": true, "description": "仅 self 来源可改。不传不修改；传 null 清空；传值更新" },
+          "tag_id": { "type": "integer", "minimum": 0, "nullable": true, "description": "不传或传 null=不修改；传 0=清空 Tag；传正整数=设置 Tag（Tag 必须属于当前用户）" },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "done"],
+            "description": "状态切换。pending→done 记录完成时间；done→pending 恢复待处理。推送项标记 done=清出我的列表，不回写源系统"
+          },
+          "remind_at": { "type": "string", "format": "date-time", "nullable": true, "description": "稍后提醒时间。不传不修改；传 null 清空；传值更新" }
+        }
+      },
+      "UpsertTagRequest": {
+        "type": "object",
+        "required": ["name", "color"],
+        "properties": {
+          "name": { "type": "string", "maxLength": 50, "description": "Tag 名称，同一用户下唯一" },
+          "color": { "type": "string", "maxLength": 30, "description": "Tag 颜色（如 #FFFFFF）" }
+        }
+      },
+      "UpdateTagOrderRequest": {
+        "type": "object",
+        "required": ["tag_ids"],
+        "description": "重排 Tag。必须传入当前用户在该工作区下的**全部 tag_id**，按新顺序排列；少传 / 多传 / 重复都会被拒绝（4015）。",
+        "properties": {
+          "tag_ids": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 1 },
+            "minItems": 1,
+            "description": "按新顺序排列的全部 tag_id"
+          }
+        }
+      },
+      "WorkItemResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/WorkItem" }
+        }
+      },
+      "WorkItemListResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "total": { "type": "integer" },
+              "page_size": { "type": "integer" },
+              "current_page": { "type": "integer" },
+              "total_pages": { "type": "integer" },
+              "results": { "type": "array", "items": { "$ref": "#/components/schemas/WorkItem" } }
+            }
+          }
+        }
+      },
+      "TagListResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Tag" } }
+        }
+      },
+      "TagResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/Tag" }
+        }
+      },
+      "DeleteWorkItemResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": { "item_id": { "type": "integer" } }
+          }
+        }
+      },
+      "DeleteTagResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": { "tag_id": { "type": "integer" } }
+          }
+        }
+      },
+      "NormalMessageInfo": {
+        "type": "object",
+        "description": "普通消息附加信息（message_type=normal 时必填，from_title 必填非空）",
+        "properties": {
+          "from_title": { "type": "string", "maxLength": 200, "description": "来源标题（必填，每次调用自由文本、非注册绑定，≤200 字）" },
+          "from_image_url": { "type": "string", "nullable": true, "maxLength": 2048, "description": "来源图片 URL，不传时取 workspace 默认 logo" },
+          "detail_link": { "type": "string", "nullable": true, "maxLength": 2048, "description": "详情链接（待办的核心跳转入口，≤2048 字）" }
+        },
+        "required": ["from_title"]
+      },
+      "AgentMessageInfo": {
+        "type": "object",
+        "description": "Agent 消息附加信息（message_type=agent 时必填，ws_agent_key 必填非空）",
+        "properties": {
+          "ws_agent_key": { "type": "string", "description": "Agent 标识（必填）" },
+          "chat_id": { "type": "integer", "minimum": 1, "nullable": true, "description": "对话 ID；不传时自动创建新对话" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 200, "nullable": true, "description": "新建对话的标题（可选，非空，≤200 字，超过 100 字截断）。不传时：纯文件消息用文件名，否则用 content 去掉 Markdown 后截取前 20 字；不调用模型生成标题。传了 chat_id（沿用已有对话）时忽略" }
+        },
+        "required": ["ws_agent_key"]
+      },
+      "PushMessageRequest": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array", "maxItems": 30,
+            "description": "交付文件（单文件上限 100 MB）。引用本工作区已上传并确认的 file_key，可选 file_name 覆盖展示名。任一 key 不存在、为私有或属于其他工作区，整条拒收，业务码 4041，data.file_keys 列出无效项；批量推送逐条独立。重推同 thread_key 会替换文件列表，不带文件则清空。",
+            "items": { "type": "object", "required": ["file_key"], "properties": {
+              "file_key": { "type": "string", "minLength": 1 }, "file_name": { "type": "string" }
+            } }
+          }
+        },
+        "anyOf": [
+          { "required": ["content"], "properties": { "content": { "type": "string", "pattern": "\\S" } } },
+          { "required": ["files"], "properties": { "files": { "type": "array", "minItems": 1 } } },
+          { "required": ["approval_request"], "properties": { "approval_request": { "type": "object" } } }
+        ],
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "普通消息（message_type=normal）",
+            "properties": {
+              "emoo_user_id": { "type": "string", "nullable": true, "description": "目标用户 open_id；不传时取请求头 Emoo-User-Id" },
+              "message_type": { "type": "string", "enum": ["normal"] },
+              "content": { "type": "string", "description": "消息完整正文，支持普通文本或 Markdown；原文完整保存，不再截断为 500 字。首页折叠显示自动生成的纯文本预览，展开后按 Markdown 渲染。沿用 content 字段，无需增加正文或格式参数" },
+              "thread_key": { "type": "string", "maxLength": 128, "description": "推送方业务单据 id（如审批单号）。同一 (workspace, user, thread_key) 只保留一条工作项，再推送刷新内容并浮回；不带则每次推送独立一条。需在工作区内全局唯一，多系统集成建议带系统前缀（如 oa:approval-8821）" },
+              "due_at": { "type": "string", "format": "date-time", "nullable": true, "description": "截止时间，可选；带 thread_key 重推时会覆盖。ISO 8601：带偏移量按绝对时刻解析（`Z`=UTC、`+08:00`=北京时间），建议始终带偏移量；不带则按服务器时区（Asia/Shanghai）解释" },
+              "normal_message_info": { "$ref": "#/components/schemas/NormalMessageInfo" }
+            },
+            "required": ["message_type", "normal_message_info"]
+          },
+          {
+            "type": "object",
+            "description": "Agent 消息（message_type=agent）",
+            "properties": {
+              "emoo_user_id": { "type": "string", "nullable": true, "description": "目标用户 open_id；不传时取请求头 Emoo-User-Id" },
+              "message_type": { "type": "string", "enum": ["agent"] },
+              "content": { "type": "string", "description": "待办摘要，支持普通文本或 Markdown（普通 agent 推送时同时也是会话消息正文，完整原文保存在工作项和 chat 表；列表显示自动生成的纯文本预览，最多 500 字，展开显示完整 Markdown）。带 approval_request 时可省，省了用卡的 summary 当摘要" },
+              "thread_key": { "type": "string", "maxLength": 128, "description": "推送方业务单据 id。同一 (workspace, user, thread_key) 只保留一条工作项，再推送刷新内容并浮回；不带则每次推送独立一条。需在工作区内全局唯一，多系统集成建议带系统前缀" },
+              "due_at": { "type": "string", "format": "date-time", "nullable": true, "description": "截止时间，可选；带 thread_key 重推时会覆盖。ISO 8601：带偏移量按绝对时刻解析（`Z`=UTC、`+08:00`=北京时间），建议始终带偏移量；不带则按服务器时区（Asia/Shanghai）解释" },
+              "agent_message_info": { "$ref": "#/components/schemas/AgentMessageInfo" },
+              "approval_request": {
+                "type": "object",
+                "description": "可选审批卡事件体（单对象，仅 agent 类型），字段与回合内 `approval_request` 事件完全一致（approval_id / title / summary / ttl_seconds / fields / actions / supersedes …，见审批协议文档 §1）。落卡复用回合内逻辑：在收件人与该 agent 的会话里落 1 张卡 = 1 条 assistant 消息（新建或沿用 chat_id 指定的会话），待办照常落并指向该会话——首页只显示摘要，进入会话才渲染卡、在卡上决策。不能再带 files；浅校验不过或 approval_id 全局重复整条拒收 4015（data.reason=approval_request_invalid|approval_request_duplicate，invalid 附 data.detail），不落待办、不落卡。normal 类型带卡返回 4015（data.reason=approval_request_requires_agent）。提醒/重推同一张卡不要再带 approval_request（卡已在会话里，重复会 4015）",
+                "example": { "approval_id": "appr_9f3k2x8q", "title": "创建采购单", "summary": "共 3 项明细", "ttl_seconds": 3600, "fields": [] }
+              }
+            },
+            "required": ["message_type", "agent_message_info"]
+          }
+        ]
+      },
+      "DeliveredFiles": {
+        "type": "array", "nullable": true, "items": {
+          "type": "object", "properties": {
+            "file_key": { "type": "string" }, "file_name": { "type": "string" },
+            "origin_file_name": { "type": "string", "description": "上传时登记的原文件名（预览格式按它和 mime_type 判定）" },
+            "file_size": { "type": "integer", "format": "int64" }, "mime_type": { "type": "string", "nullable": true }
+          }
+        }
+      },
+      "PushMessageResponse": {
+        "type": "object",
+        "description": "推送响应。normal 类型不落 chat，chat_id/chat_message_id 为 null；agent 类型返回真实值（带 approval_request 时 chat_message_id 为卡消息，并返回 approval_id）",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "item_id": { "type": "integer", "description": "统一工作项 ID（即 WorkItem.id，可用 GET /work_item/{item_id} 查询）" },
+              "chat_id": { "type": "integer", "nullable": true, "description": "对话 ID；normal=null，agent=真实 chat id" },
+              "chat_message_id": { "type": "integer", "nullable": true, "description": "chat 内消息 ID；normal=null，agent=真实 chat_message_id（带审批卡时为卡消息）" },
+              "approval_id": { "type": "string", "description": "带了 approval_request 时返回：落库的审批卡单据号" }
+            },
+            "required": ["item_id", "chat_id", "chat_message_id"]
+          }
+        }
+      },
+      "DeleteMessageRequest": {
+        "type": "object",
+        "required": [
+          "thread_key",
+          "emoo_user_id"
+        ],
+        "properties": {
+          "thread_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "推送时携带的业务 key，必填非空；需在工作区内全局唯一，多系统集成应带系统前缀"
+          },
+          "emoo_user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "指定收件人的 WsUser.open_id，必填非空；不回退到请求头或调用者身份"
+          }
+        }
+      },
+      "DeleteMessageResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "thread_key",
+              "emoo_user_id",
+              "deleted_count"
+            ],
+            "properties": {
+              "thread_key": {
+                "type": "string"
+              },
+              "emoo_user_id": {
+                "type": "string"
+              },
+              "deleted_count": {
+                "type": "integer",
+                "enum": [
+                  0,
+                  1
+                ],
+                "description": "实际删除条数；无匹配推送项或重复删除为 0，仍返回成功"
+              }
+            }
+          }
+        }
+      },
+      "BatchDeleteMessageRequest": {
+        "type": "object",
+        "required": ["messages"],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "description": "每条按 thread_key + emoo_user_id 配对，字段约束与 DELETE /message 相同，不回退到请求头或调用者。先验证整批结构与数量；逐项字段校验和删除独立进行，不整体原子。",
+            "items": { "$ref": "#/components/schemas/DeleteMessageRequest" }
+          }
+        }
+      },
+      "BatchDeleteMessageResponse": {
+        "type": "object",
+        "description": "整体受理成功，逐项成败看 results；deleted_count=0 的幂等删除也计入 success_count。没有汇总 deleted_count 字段。",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "success_count": { "type": "integer", "minimum": 0, "maximum": 50, "description": "code=200 的条数，含 deleted_count=0 的幂等成功" },
+              "failure_count": { "type": "integer", "minimum": 0, "maximum": 50, "description": "字段校验或业务失败的条数" },
+              "results": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 50,
+                "description": "逐项结果，顺序与请求 messages 一致，不去重；index 从 0 开始",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "index": { "type": "integer", "minimum": 0 },
+                        "code": { "type": "integer", "enum": [200] },
+                        "message": { "type": "string", "example": "success" },
+                        "data": { "$ref": "#/components/schemas/DeleteMessageResponse/properties/data" }
+                      },
+                      "required": ["index", "code", "message", "data"]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "index": { "type": "integer", "minimum": 0 },
+                        "code": { "type": "integer", "not": { "enum": [200] }, "description": "400=该条字段校验失败；其他=该条业务错误码（如 4006/4012）" },
+                        "message": { "type": "string" },
+                        "data": { "type": "object", "nullable": true, "description": "失败详情：字段校验错误或业务错误 data（如 emoo_user_id）" }
+                      },
+                      "required": ["index", "code", "message", "data"]
+                    }
+                  ]
+                }
+              }
+            },
+            "required": ["success_count", "failure_count", "results"]
+          }
+        }
+      },
+      "MessageStatusRequest": {
+        "type": "object",
+        "required": ["thread_keys", "status"],
+        "properties": {
+          "thread_keys": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 128 },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "推送时携带的业务单据 id 列表（去重保序，逐 key 独立处理），按 (workspace, thread_key) 匹配该工作区下所有用户的条目"
+          },
+          "status": { "type": "string", "enum": ["resolved", "reopened"], "description": "resolved=源系统已办结，自动核销（标记 done）；reopened=源系统撤回/重开，回到待处理并重置未读" }
+        }
+      },
+      "MessageStatusResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "results": {
+                "type": "array",
+                "description": "逐 key 结果（去重保序）",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "thread_key": { "type": "string", "description": "回执的业务单据 id" },
+                    "status": { "type": "string", "enum": ["pending", "done"], "description": "核销/复活后的目标状态：resolved→done，reopened→pending" },
+                    "updated_count": { "type": "integer", "description": "该 key 本次实际变更的条目数（幂等：重复调用或无需变更时为 0）" }
+                  },
+                  "required": ["thread_key", "status", "updated_count"]
+                }
+              }
+            },
+            "required": ["results"]
+          }
+        }
+      },
+      "BatchPushMessageRequest": {
+        "type": "object",
+        "required": ["messages"],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "description": "批量推送条目，每条与 POST /message 的 PushMessageRequest 完全同构。逐条校验落库、逐条返回结果，不整体原子（部分失败不影响其他条）",
+            "items": { "$ref": "#/components/schemas/PushMessageRequest" }
+          }
+        }
+      },
+      "BatchPushMessageResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "success_count": { "type": "integer", "description": "成功条数" },
+              "failure_count": { "type": "integer", "description": "失败条数（含校验失败与业务失败）" },
+              "results": {
+                "type": "array",
+                "description": "逐条结果，顺序与请求 messages 一致",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "index": { "type": "integer", "description": "请求中的下标（从 0 开始）" },
+                    "code": { "type": "integer", "description": "200=成功；400=该条校验失败；其他=该条业务错误码" },
+                    "message": { "type": "string" },
+                    "data": {
+                      "allOf": [{ "$ref": "#/components/schemas/PushMessageResponse/properties/data" }],
+                      "nullable": true,
+                      "description": "成功时为工作项落库结果；失败时为错误详情（如 data.reason 或字段校验错误）"
+                    }
+                  },
+                  "required": ["index", "code", "message"]
+                }
+              }
+            },
+            "required": ["success_count", "failure_count", "results"]
+          }
+        }
+      },
+      "MessageStatusQueryRequest": {
+        "type": "object",
+        "required": ["thread_keys"],
+        "properties": {
+          "thread_keys": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 128 },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "业务单据 id 列表（去重保序）。按 (workspace, thread_key) 查询该工作区下所有用户的条目"
+          }
+        }
+      },
+      "MessageStatusQueryResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "results": {
+                "type": "array",
+                "description": "按请求顺序返回全部请求 key；从未推送过（或无条目）的 key 返回空 items",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "thread_key": { "type": "string" },
+                    "items": {
+                      "type": "array",
+                      "description": "该 key 下各收件人的条目（条目数 = 当初推送的 fan-out 人数，不分页）",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "emoo_user_id": { "type": "string", "description": "收件人 open_id" },
+                          "item_id": { "type": "integer", "description": "工作项 id" },
+                          "status": { "type": "string", "enum": ["pending", "done"] },
+                          "has_read": { "type": "boolean" },
+                          "done_source": { "type": "string", "nullable": true, "enum": ["source", "user", null], "description": "完成来源：source=源系统核销；user=用户个人勾掉（勾掉≠已处理，催办名单应包含）；null=未完成。重推与复活都会清空" },
+                          "due_at": { "type": "string", "format": "date-time", "nullable": true },
+                          "updated_at": { "type": "string", "format": "date-time" }
+                        },
+                        "required": ["emoo_user_id", "item_id", "status", "has_read", "done_source", "updated_at"]
+                      }
+                    }
+                  },
+                  "required": ["thread_key", "items"]
+                }
+              }
+            },
+            "required": ["results"]
+          }
+        }
+      },
+      "WorkItemDetailResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "integer" },
+              "source": { "type": "string", "enum": ["self", "push"] },
+              "files": { "$ref": "#/components/schemas/DeliveredFiles" },
+              "content": { "type": "string", "description": "完整内容（推送项为原文全文）" },
+              "updated_at": { "type": "string", "format": "date-time", "nullable": true }
+            },
+            "required": ["id", "source", "content"]
+          }
+        }
+      },
+      "MarkReadRequest": {
+        "type": "object",
+        "description": "批量标记已读/未读；任一 id 不属于当前用户则整体拒绝",
+        "properties": {
+          "has_read": { "type": "boolean", "description": "true=已读，false=未读" },
+          "item_ids": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 1, "description": "工作项 id 列表（非空，不可重复）" }
+        },
+        "required": ["has_read", "item_ids"]
+      },
+      "MarkReadResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "item_ids": { "type": "array", "items": { "type": "integer" } },
+              "has_read": { "type": "boolean" }
+            }
+          }
+        }
+      },
+      "StatisticResponse": {
+        "type": "object",
+        "description": "首页待办统计",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "work_item_pending_count": { "type": "integer", "description": "待处理数" },
+              "work_item_unread_count": { "type": "integer", "description": "未读数" },
+              "work_item_expire_today_count": { "type": "integer", "description": "今日到期" },
+              "work_item_expire_in3_days_count": { "type": "integer", "description": "3 天内到期" },
+              "work_item_done_count": { "type": "integer", "description": "已完成数" }
+            }
+          }
+        }
+      },
+      "DirectSendRequest": {
+        "type": "object",
+        "description": "直发待办（口径同对话 send_message 确认卡）；recipient_open_ids 与 group_ids 至少一项",
+        "properties": {
+          "recipient_open_ids": { "type": "array", "items": { "type": "string" }, "description": "收件人 open_id 列表（与 Emoo-User-Id 同口径）" },
+          "group_ids": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "用户组 id 列表（/ws-groups 体系）" },
+          "content": { "type": "string", "maxLength": 2000, "description": "正文" },
+          "due_at": { "type": "string", "format": "date", "nullable": true, "description": "截止日 YYYY-MM-DD" },
+          "track_progress": { "type": "boolean", "default": false, "description": "true 时为发送人创建回执追踪待办" }
+        },
+        "required": ["content"]
+      },
+      "DirectSendResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "approval_id": { "type": "string", "description": "批次 id（跟进/撤回/名单的操作锚点）" },
+              "total": { "type": "integer", "description": "实际送达人数" }
+            }
+          }
+        }
+      },
+      "SentBatch": {
+        "type": "object",
+        "description": "「我发出的」批次：一次确认的 send_message 群发 + 收件人进度聚合",
+        "properties": {
+          "approval_id": { "type": "string" },
+          "title": { "type": "string", "description": "标题（60 字截断）" },
+          "content": { "type": "string", "nullable": true, "description": "正文全文" },
+          "sent_at": { "type": "string", "format": "date-time" },
+          "due_at": { "type": "string", "format": "date", "nullable": true },
+          "withdrawn": { "type": "boolean", "description": "已撤回" },
+          "withdrawn_by_admin": { "type": "boolean", "description": "撤回由工作区管理员代撤" },
+          "track_item_id": { "type": "integer", "nullable": true, "description": "发送人追踪待办 id；null=未跟进" },
+          "track_status": { "type": "string", "enum": ["active", "stopped", "completed"], "nullable": true },
+          "total": { "type": "integer", "description": "收件人总数" },
+          "done": { "type": "integer", "description": "已办人数" },
+          "unread": { "type": "integer", "description": "未读人数" },
+          "recipients": {
+            "type": "array",
+            "description": "行内收件人：发送时选的成员/用户组（type=group 为整组广播），撤回后不变；没有选择记录的批次（如定时任务推送）为实际收件人。无收件人时为空数组",
+            "items": { "$ref": "#/components/schemas/SentBatchRecipient" }
+          }
+        }
+      },
+      "SentBatchRecipient": {
+        "type": "object",
+        "description": "「我发出的」批次行收件人标签",
+        "properties": {
+          "type": { "type": "string", "enum": ["user", "group"], "description": "user=成员 / group=用户组（整组广播）" },
+          "id": { "type": "integer", "description": "type=user 时为 User 表 id，type=group 时为用户组 id" },
+          "name": { "type": "string", "description": "成员姓名或用户组名" },
+          "avatar_url": { "type": "string", "description": "空字符串=无头像" }
+        }
+      },
+      "SentBatchListResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "total": { "type": "integer" },
+              "page_size": { "type": "integer" },
+              "current_page": { "type": "integer" },
+              "total_pages": { "type": "integer" },
+              "results": { "type": "array", "items": { "$ref": "#/components/schemas/SentBatch" } }
+            }
+          }
+        }
+      },
+      "SentRecipient": {
+        "type": "object",
+        "properties": {
+          "user_id": { "type": "integer" },
+          "name": { "type": "string" },
+          "avatar_url": { "type": "string", "description": "空字符串=无头像" },
+          "status": { "type": "string", "enum": ["pending", "done"] },
+          "done_at": { "type": "string", "format": "date-time", "nullable": true },
+          "has_read": { "type": "boolean" }
+        }
+      },
+      "SentRecipientsResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "content": { "type": "string", "description": "批次正文全文" },
+              "due_at": { "type": "string", "format": "date", "nullable": true },
+              "withdrawn": { "type": "boolean" },
+              "withdrawn_by_admin": { "type": "boolean" },
+              "track_item_id": { "type": "integer", "nullable": true },
+              "track_status": { "type": "string", "enum": ["active", "stopped", "completed"], "nullable": true },
+              "recipients": { "type": "array", "items": { "$ref": "#/components/schemas/SentRecipient" } }
+            }
+          }
+        }
+      },
+      "WithdrawSentResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "withdrawn": { "type": "boolean" },
+              "remaining": { "type": "integer", "description": "撤回后剩余（已办保留）条数" },
+              "total": { "type": "integer" }
+            }
+          }
+        }
+      },
+      "TrackSentResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "track_item_id": { "type": "integer" },
+              "track_status": { "type": "string", "enum": ["active", "stopped", "completed"] }
+            }
+          }
+        }
+      },
+      "SentDeleteRequest": {
+        "type": "object",
+        "description": "批量归档发送记录：仅软隐藏发起人侧批次，收件人条目不受影响",
+        "properties": {
+          "approval_ids": { "type": "array", "items": { "type": "string", "maxLength": 128 }, "minItems": 1, "maxItems": 50 }
+        },
+        "required": ["approval_ids"]
+      },
+      "SentDeleteResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "deleted": { "type": "integer" },
+              "approval_ids": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "业务错误响应（HTTP 状态 200，错误码在 body.code）",
+        "properties": {
+          "code": { "type": "integer" },
+          "message": { "type": "string" },
+          "data": { "type": "object", "nullable": true }
+        }
+      },
+      "UnauthorizedResponse": {
+        "type": "object",
+        "description": "认证失败（4084）",
+        "properties": {
+          "code": { "type": "integer", "example": 4084 },
+          "message": { "type": "string", "example": "invalid_open_api_user_id" },
+          "data": { "type": "object", "nullable": true }
+        }
+      },
+      "ValidationErrorResponse": {
+        "type": "object",
+        "description": "DRF 字段校验失败响应（HTTP 400，body.code=400 validation_error）。触发场景取决于请求 schema 的字段约束（required / maxLength / minItems / enum 等）。",
+        "properties": {
+          "code": { "type": "integer", "example": 400 },
+          "message": { "type": "string", "example": "validation_error" },
+          "data": { "type": "object", "nullable": true }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/work_item": {
+      "post": {
+        "tags": ["工作项/个人管理"],
+        "summary": "创建工作项",
+        "description": "创建一条自建（source=self）工作项，默认待处理、已读。推送来源的工作项请使用 `POST /message`。",
+        "operationId": "createWorkItem",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateWorkItemRequest" },
+              "examples": {
+                "基础": { "value": { "content": "写周报" } },
+                "带截止时间和Tag": { "value": { "content": "周五前上线", "due_at": "2026-09-14T18:00:00+08:00", "tag_id": 5 } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误（HTTP 仍 200）。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（tag_id 不属于当前用户）\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/WorkItemResponse" },
+                "example": {
+                  "code": 200,
+                  "message": "success",
+                  "data": {
+                    "id": 101,
+                    "source": "self",
+                    "content": "写周报",
+                    "from_title": null,
+                    "from_image_url": null,
+                    "detail_link": null,
+                    "thread_key": null,
+                    "due_at": null,
+                    "remind_at": null,
+                    "status": "pending",
+                    "done_at": null,
+                    "has_read": true,
+                    "tag_id": null,
+                    "tag_info": null,
+                    "ws_agent_key": null,
+                    "chat_id": null,
+                    "chat_message_id": null,
+                    "created_at": "2026-09-09T10:00:00Z",
+                    "updated_at": "2026-09-09T10:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：content 缺失 / 超过 500 字符、tag_id 传负数、due_at 格式非法。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      },
+      "get": {
+        "tags": ["工作项/个人管理"],
+        "summary": "工作项列表",
+        "description": "分页查询当前用户的统一工作项（含自建与外部推送项），支持按 Tag、状态、无 Tag 过滤。\n\n排序：\n- scope=pending（默认）：截止时间升序（无截止的在后），同截止按更新时间倒序（新推送/被更新的浮上）\n- scope=done：完成时间倒序",
+        "operationId": "listWorkItems",
+        "parameters": [
+          { "name": "page_size", "in": "query", "required": false, "schema": { "type": "integer", "default": 50, "minimum": 1, "maximum": 500 }, "description": "默认 50，超过 500 按 500 处理" },
+          { "name": "current_page", "in": "query", "required": false, "schema": { "type": "integer", "default": 1, "minimum": 1 } },
+          { "name": "scope", "in": "query", "required": false, "schema": { "type": "string", "enum": ["pending", "done"], "default": "pending" }, "description": "pending=待处理主列表（默认）；done=已完成折叠区" },
+          { "name": "tag_id", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 0 }, "description": "正整数=按 Tag 过滤；不传或 0=不过滤" },
+          { "name": "not_taged", "in": "query", "required": false, "schema": { "type": "boolean" }, "description": "true=仅查无 Tag 项；与正整数 tag_id 互斥（同传返回 400）" }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/WorkItemListResponse" },
+                "examples": {
+                  "mixed": {
+                    "summary": "自建 + 推送混合列表",
+                    "value": {
+                      "code": 200,
+                      "message": "success",
+                      "data": {
+                        "total": 2,
+                        "page_size": 50,
+                        "current_page": 1,
+                        "total_pages": 1,
+                        "results": [
+                          {
+                            "id": 201,
+                            "source": "push",
+                            "content": "审批单 OA-8821 等待您审批",
+                            "from_title": "OA 系统",
+                            "from_image_url": null,
+                            "detail_link": "https://oa.example.com/detail/8821",
+                            "thread_key": "oa:approval-8821",
+                            "due_at": "2026-09-10T10:00:00Z",
+                            "remind_at": null,
+                            "status": "pending",
+                            "done_at": null,
+                            "has_read": false,
+                            "tag_id": null,
+                            "tag_info": null,
+                            "ws_agent_key": null,
+                            "chat_id": null,
+                            "chat_message_id": null,
+                            "created_at": "2026-09-09T09:00:00Z",
+                            "updated_at": "2026-09-09T09:00:00Z"
+                          },
+                          {
+                            "id": 101,
+                            "source": "self",
+                            "content": "写周报",
+                            "from_title": null,
+                            "from_image_url": null,
+                            "detail_link": null,
+                            "thread_key": null,
+                            "due_at": null,
+                            "remind_at": null,
+                            "status": "pending",
+                            "done_at": null,
+                            "has_read": true,
+                            "tag_id": null,
+                            "tag_info": null,
+                            "ws_agent_key": null,
+                            "chat_id": null,
+                            "chat_message_id": null,
+                            "created_at": "2026-09-09T10:00:00Z",
+                            "updated_at": "2026-09-09T10:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：scope 非法、not_taged=true 同时传正整数 tag_id、分页参数非正整数、not_taged 非布尔。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/{item_id}": {
+      "parameters": [{ "$ref": "#/components/parameters/ItemId" }],
+      "get": {
+        "tags": ["工作项/个人管理"],
+        "summary": "获取工作项详情",
+        "description": "返回单条工作项的完整内容（推送项返回完整原文；列表接口只给 500 字预览）。",
+        "operationId": "getWorkItemDetail",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（item_id 不存在或不属于当前用户）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/WorkItemDetailResponse" },
+                "example": { "code": 200, "message": "success", "data": { "id": 1, "source": "push", "content": "完整原文...", "updated_at": "2026-01-01T00:00:00Z" } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      },
+      "put": {
+        "tags": ["工作项/个人管理"],
+        "summary": "更新工作项",
+        "description": "部分更新工作项。字段语义：due_at/remind_at 不传=不修改，传 null=清空，传值=更新；tag_id 不传或传 null=不修改，传 0=清空，传正整数=设置。内容层（content/due_at）仅 self 来源可改，推送项传入返回 4015；态度层（tag_id/status/remind_at）全来源可改。",
+        "operationId": "updateWorkItem",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateWorkItemRequest" },
+              "examples": {
+                "改内容": { "value": { "content": "改后的内容" } },
+                "清空截止时间": { "value": { "due_at": null } },
+                "清空Tag": { "value": { "tag_id": 0 } },
+                "标记完成": { "value": { "status": "done" } },
+                "设置稍后提醒": { "value": { "remind_at": "2026-09-10T09:00:00+08:00" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（item_id 不存在或不属于当前用户；tag_id 不属于当前用户）\n- 4015 invalid_params（data.reason=content_not_editable / due_at_not_editable，推送项内容层不可改）\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/WorkItemResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：content 超过 500 字符、due_at/remind_at 格式非法、status 非法。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["工作项/个人管理"],
+        "summary": "删除工作项",
+        "description": "删除指定工作项。仅 self 来源可删除；推送项不可删除（4015），个人只能通过 `status=done` 清出待处理列表；源系统可通过 `POST /message/status` 核销，或 `DELETE /message` 按 thread_key + 收件人彻底删除失效推送项（不记完成）。",
+        "operationId": "deleteWorkItem",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（item_id 不存在或不属于当前用户）\n- 4015 invalid_params（data.reason=push_item_not_deletable，推送项不可删除）\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DeleteWorkItemResponse" },
+                "example": { "code": 200, "message": "success", "data": { "item_id": 101 } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/tags": {
+      "post": {
+        "tags": ["工作项/标签"],
+        "summary": "创建 Tag",
+        "description": "创建一个 Tag。每个用户最多 10 个 Tag（超过返 4113），同一用户下名称唯一（重复返 4114）。",
+        "operationId": "createWorkItemTag",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpsertTagRequest" },
+              "example": { "name": "重要", "color": "#FF0000" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4113 data_limit_exceeded（Tag 已达 10 个上限，data.limit=10）\n- 4114 name_already_exists（同名，data.name）\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TagResponse" },
+                "example": { "code": 200, "message": "success", "data": { "id": 5, "name": "重要", "color": "#FF0000", "order": 1 } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：name/color 缺失、name 超过 50 字符、color 超过 30 字符。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      },
+      "get": {
+        "tags": ["工作项/标签"],
+        "summary": "Tag 列表",
+        "description": "获取当前用户的全部 Tag，按 order 升序。",
+        "operationId": "listWorkItemTags",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TagListResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/tags/{tag_id}": {
+      "parameters": [{ "$ref": "#/components/parameters/TagId" }],
+      "put": {
+        "tags": ["工作项/标签"],
+        "summary": "更新 Tag",
+        "description": "更新 Tag 的名称和颜色（整体覆盖，两个字段都必填）。名称改后仍受唯一性约束。",
+        "operationId": "updateWorkItemTag",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpsertTagRequest" },
+              "example": { "name": "非常重要", "color": "#CC0000" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（tag_id 不存在或不属于当前用户）\n- 4114 name_already_exists（改名后撞已有）\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TagResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：name/color 缺失或超长。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["工作项/标签"],
+        "summary": "删除 Tag",
+        "description": "删除指定 Tag。关联该 Tag 的工作项的 tag_id 会被置空（WsWorkItemTag.on_delete=SET_NULL）。",
+        "operationId": "deleteWorkItemTag",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（tag_id 不存在或不属于当前用户）\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DeleteTagResponse" },
+                "example": { "code": 200, "message": "success", "data": { "tag_id": 5 } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/tags/order": {
+      "post": {
+        "tags": ["工作项/标签"],
+        "summary": "重排 Tag",
+        "description": "重排 Tag 顺序。必须传入当前用户在该工作区下的全部 tag_id，按新顺序排列。少传 / 多传 / 重复都会被拒绝。",
+        "operationId": "updateWorkItemTagOrder",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateTagOrderRequest" },
+              "example": { "tag_ids": [2, 1] }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）返回重排后的全部 Tag 列表；或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4015 invalid_params（data.reason=tag_ids_must_include_all / duplicate_tag_ids）\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TagListResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：tag_ids 缺失 / 空数组 / 含非正整数。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/message": {
+      "post": {
+        "tags": ["工作项/消息推送与回调"],
+        "summary": "推送消息",
+        "description": "根据 `message_type` 走不同分支：\n\n- `normal`：必须带 `normal_message_info`（from_title 必填）。content 支持普通文本或 Markdown，完整原文保存在工作项，不再截断为 500 字。\n- `agent`：必须带 `agent_message_info`（ws_agent_key 必填）。content 完整原文同时保存在工作项和 chat 表（assistant 消息），原对话跳转保持不变；可选 `approval_request`（字段同回合内审批协议）在收件人与该 agent 的会话里落一张审批卡，待办指向该会话——首页只显示摘要，进入会话才渲染卡、在卡上决策。新建对话的标题优先用 `agent_message_info.title`，不传时纯文件消息用文件名、否则用 content 去掉 Markdown 后截取前 20 字（不调用模型生成标题）；沿用已有对话（传 chat_id）时标题不变。\n\n每次推送在目标用户待办列表落地一条工作项并实时提醒；带 `thread_key` 时同 (workspace, user, thread_key) 只保留一条，重推刷新内容并浮回（**重推即复活**：已核销/勾掉的条目重推后回到待处理并重置未读）。批量场景用 `POST /message/batch`。\n\n目标用户优先取 body 中 `emoo_user_id`，未传时取请求头 `Emoo-User-Id`，两者都没有返 4084。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 需绑定用户具备 WS_MESSAGE ADD 权限。\n\n**Markdown 展示**：沿用现有 content 字段，无需新增字段或修改调用方式；标题、加粗、列表、引用、链接、代码块和表格可用于推送正文。首页列表、小助手及手机摘要卡片使用由代码生成的纯文本预览（去 Markdown、合并空白后最多 500 字，不调用 AI），展开后读取完整原文并按 Markdown 渲染。普通文本可直接沿用；个人创建/编辑仍是普通文本，最多 500 字。渲染时过滤危险 HTML 与链接。JSON 中的正文换行使用转义字符 \\n。历史已被截断的消息无法恢复丢失的正文；同 thread_key 重推可替换为完整内容。",
+        "operationId": "pushMessage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/PushMessageRequest" },
+              "examples": {
+                "normal": {
+                  "summary": "普通消息（带 thread_key 幂等）",
+                  "value": {
+                    "message_type": "normal",
+                    "content": "您有一条新的审批待办",
+                    "thread_key": "oa:approval-8821",
+                    "due_at": "2026-09-10T18:00:00+08:00",
+                    "normal_message_info": { "from_title": "OA 系统", "detail_link": "https://example.com/detail" }
+                  }
+                },
+                "normal_markdown": {
+                  "summary": "Markdown 正文（无需新增字段，摘要自动生成）",
+                  "value": {
+                    "emoo_user_id": "ou_xxx",
+                    "message_type": "normal",
+                    "content": "### 报销申请待审批\n\n- 申请人：张三\n- 金额：**1,280 元**\n\n> 请核对凭证后审批。\n\n| 项目 | 金额 |\n| --- | --- |\n| 差旅 | 1,280 元 |\n\n[查看凭证](https://oa.example.com/expense/8821)",
+                    "thread_key": "oa:expense-8821",
+                    "normal_message_info": {
+                      "from_title": "审批系统",
+                      "detail_link": "https://oa.example.com/expense/8821"
+                    }
+                  }
+                },
+                "agent": {
+                  "summary": "Agent 消息",
+                  "value": {
+                    "emoo_user_id": "ou_xxx",
+                    "message_type": "agent",
+                    "files": [{ "file_key": "fk_zip", "file_name": "交接包.zip" }],
+                    "agent_message_info": { "ws_agent_key": "agent_xxx" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "推送成功（code=200）或业务错误（HTTP 仍 200）。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（emoo_user_id 在 workspace 中找不到用户）\n- 4015 invalid_params（多场景：invalid_message_type / normal_message_from_title_required / agent_message_ws_agent_key_required；审批卡相关：approval_request_invalid（浅校验不过，附 data.detail）/ approval_request_duplicate（approval_id 全局重复）/ approval_request_conflict（卡与 files 并存）/ approval_request_requires_agent（normal 类型带卡））\n- 4045 chat_not_found（agent 类型指定的 chat_id 不属于当前用户或 workspace）\n- 4081 ws_agent_not_found（ws_agent_key 存在但不属于当前 workspace，或 agent 已停用——后者 data.reason=ws_agent_disabled）\n- 4084 invalid_open_api_user_id（既无 emoo_user_id 又无 Emoo-User-Id）\n- 4092 invalid_open_api_ws_agent_key（ws_agent_key 不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PushMessageResponse" },
+                "examples": {
+                  "normal_success": {
+                    "summary": "normal 推送成功（不落 chat）",
+                    "value": { "code": 200, "message": "success", "data": { "item_id": 1001, "chat_id": null, "chat_message_id": null } }
+                  },
+                  "agent_success": {
+                    "summary": "agent 推送成功（含 chat_id）",
+                    "value": { "code": 200, "message": "success", "data": { "item_id": 1002, "chat_id": 200, "chat_message_id": 300 } }
+                  },
+                  "invalid_message_type": {
+                    "description": "4015 message_type 非法",
+                    "value": { "code": 4015, "message": "invalid_params", "data": { "reason": "invalid_message_type" } }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：message_type 非法 / message_type=normal 时缺 normal_message_info / message_type=agent 时缺 agent_message_info / content 缺失 / thread_key 超过 128 字符 / chat_id 非正整数。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          },
+          "429": {
+            "description": "限流超配额（body.code=4154 rate_limit_exceeded，data 含 retry_after/limit）。默认 300 次/分钟，按 API Key / OAuth Client 分别计数，工作区可配置。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "工作项/消息推送与回调"
+        ],
+        "summary": "删除指定收件人的推送待办",
+        "description": "源系统撤销分配时使用。按当前 workspace + thread_key + 指定收件人硬删除 source=push 的工作项，待处理和已完成项均可删除；不影响其他收件人、其他工作区或自建待办。不记完成、不增加已完成计数，不删除关联聊天。删除后 emoo 不保留该待办及其撤销历史，由源系统记录。\n\n幂等：收件人有效但没有匹配推送项（含重复删除）时返回成功、deleted_count=0。删除提交后向该收件人实时发送 work_item.deleted，页面移除条目并刷新统计。删除后同 key 重推会新建待办；调用方应避免迟到重推重新创建已撤销待办。\n\n权限与推送一致：OAuth Client 无用户身份即可调用；API Key 需绑定用户具备 WS_MESSAGE ADD 权限。thread_key 未绑定来源系统，请遵守工作区内全局唯一的系统前缀约定。",
+        "operationId": "deleteMessage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteMessageRequest"
+              },
+              "example": {
+                "thread_key": "oa:design-8821",
+                "emoo_user_id": "open_original_assignee"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）；或业务错误：4006 workspace_not_found；4012 data_not_found（emoo_user_id 不在当前工作区）。成功返回 deleted_count=0 或 1。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteMessageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限不足：API Key 绑定用户缺少 WS_MESSAGE ADD 权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "DRF 字段校验失败：thread_key/emoo_user_id 缺失、null、空白或超长",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "限流超配额（4154 rate_limit_exceeded），每次请求消耗 1 次额度",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/message/status": {
+      "post": {
+        "tags": ["工作项/消息推送与回调"],
+        "summary": "批量核销/复活工作项",
+        "description": "源系统回调：按 `thread_keys`（≤100，去重保序，逐 key 独立）批量核销/复活工作项，幂等（重复调用安全，只更新需要变更的条目）。\n\n- `resolved`：源系统已办结 → 该 thread_key 在当前 workspace 下**所有用户**的待处理条目自动标记 done（核销，done_source=source）\n- `reopened`：源系统撤回/重开 → 已完成条目回到待处理并重置未读（浮回找上门）\n\n注意：重推同 thread_key 也会复活对应收件人的条目（内容有变化时用重推，内容没变才用 reopened）。\n\n业务状态的权威永远在源系统，emoo 只维护「我的列表还显不显示」。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 调用需绑定用户具备 WS_MESSAGE ADD 权限，与推送对齐——能推送的才能核销/复活。范围限定在当前 workspace。",
+        "operationId": "updateMessageStatus",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MessageStatusRequest" },
+              "examples": {
+                "resolved": {
+                  "summary": "办结核销（批量）",
+                  "value": { "thread_keys": ["oa:approval-8821", "oa:approval-8822"], "status": "resolved" }
+                },
+                "reopened": {
+                  "summary": "撤回重开",
+                  "value": { "thread_keys": ["oa:approval-8821"], "status": "reopened" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误（HTTP 仍 200）。可能错误码：\n- 4006 workspace_not_found\n- 4015 invalid_params（data.reason=thread_key_required，thread_keys 全为空白）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageStatusResponse" },
+                "examples": {
+                  "resolved_success": {
+                    "summary": "办结核销成功",
+                    "value": { "code": 200, "message": "success", "data": { "results": [ { "thread_key": "oa:approval-8821", "status": "done", "updated_count": 3 }, { "thread_key": "oa:approval-8822", "status": "done", "updated_count": 1 } ] } }
+                  },
+                  "idempotent": {
+                    "summary": "重复调用（无变更）",
+                    "value": { "code": 200, "message": "success", "data": { "results": [ { "thread_key": "oa:approval-8821", "status": "done", "updated_count": 0 } ] } }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（OAuth Client / API Key 无效）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：thread_keys 缺失/空数组/超 100 条、含空串或纯空白串、单项超 128 字符、status 非 resolved/reopened。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          },
+          "429": {
+            "description": "限流超配额（body.code=4154 rate_limit_exceeded，data 含 retry_after/limit）。默认 300 次/分钟，按 API Key / OAuth Client 分别计数，工作区可配置。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/message/batch": {
+      "post": {
+        "tags": ["工作项/消息推送与回调"],
+        "summary": "批量推送消息",
+        "description": "批量推送（fan-out 场景）：`messages` ≤50 条，每条与 `POST /message` 完全同构（含各自的 emoo_user_id / thread_key）。\n\n**逐条处理，不整体原子**：逐条校验落库、逐条返回结果，部分失败不影响其他条；每条独立事务 + 独立 WebSocket 提醒。\n\n**限流按请求计数**：每次批量请求消耗 1 次请求额度，与批内消息条数无关；同一 API Key / OAuth Client 的单条推送、批量推送及其他受限接口共享额度（默认 300 次请求/分钟，工作区可配置）。超限整体拒绝（HTTP 429，4154 + retry_after），无部分成功。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 需绑定用户具备 WS_MESSAGE ADD 权限。\n\n每条消息沿用 content 字段传递完整普通文本或 Markdown，正文完整保存，折叠预览和展开渲染规则与单条推送一致。agent 类型新建对话的标题优先取 `agent_message_info.title`，不传用 content 截断，不调用模型生成标题。",
+        "operationId": "batchPushMessage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/BatchPushMessageRequest" },
+              "examples": {
+                "fan_out": {
+                  "summary": "群发待办（同 thread_key 细粒度 key 或共享 key 均可）",
+                  "value": {
+                    "messages": [
+                      { "emoo_user_id": "ou_aaa", "message_type": "normal", "content": "审批单 OA-8821 等待您审批", "thread_key": "oa:approval-8821:user:ou_aaa", "due_at": "2026-09-10T18:00:00+08:00", "normal_message_info": { "from_title": "OA 系统", "detail_link": "https://oa.example.com/detail/8821" } },
+                      { "emoo_user_id": "ou_bbb", "message_type": "normal", "content": "审批单 OA-8821 等待您审批", "thread_key": "oa:approval-8821:user:ou_bbb", "due_at": "2026-09-10T18:00:00+08:00", "normal_message_info": { "from_title": "OA 系统", "detail_link": "https://oa.example.com/detail/8821" } }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "整体受理成功（code=200，逐条成败看 results）。单条业务错误码与 POST /message 相同（4006/4012/4015/4045/4081/4084/4092），单条校验失败 code=400。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BatchPushMessageResponse" },
+                "examples": {
+                  "partial_success": {
+                    "summary": "部分成功",
+                    "value": {
+                      "code": 200,
+                      "message": "success",
+                      "data": {
+                        "success_count": 1,
+                        "failure_count": 1,
+                        "results": [
+                          { "index": 0, "code": 200, "message": "success", "data": { "item_id": 1001, "chat_id": null, "chat_message_id": null } },
+                          { "index": 1, "code": 4012, "message": "data_not_found", "data": { "emoo_user_id": "ou_xxx" } }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（OAuth Client / API Key 无效）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：messages 缺失/空数组/超 50 条/含非对象项。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          },
+          "429": {
+            "description": "限流超配额（body.code=4154 rate_limit_exceeded，data 含 retry_after/limit）。每次批量请求消耗 1 次请求额度，与批内消息条数无关；超限整体拒绝、无部分成功。默认 300 次请求/分钟，工作区可配置；同一 API Key / OAuth Client 的单条推送、批量推送及其他受限接口共享额度。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["工作项/消息推送与回调"],
+        "summary": "批量删除指定收件人的推送待办",
+        "description": "源系统批量撤销分配时使用，保留单条 `DELETE /message`。请求 `messages` 为 1～50 个对象，每条必须显式配对 `thread_key`（非空，≤128 字符）与 `emoo_user_id`（收件人 open_id，非空，≤100 字符），不回退到请求头或调用者身份。每条只硬删除当前 workspace、指定收件人、指定 thread_key 的 source=push 工作项；不影响其他收件人、工作区或自建待办，不记完成，也不删除关联聊天。\n\n**先验证整批结构，再逐项处理**：顶层非对象、messages 缺失/非数组/空数组/超 50 条或包含非对象项时，整批返回 HTTP 400，不进行任何删除。条目对象内字段缺失、null、空白或超长等校验错误只使该条 code=400；业务错误（如 4006 workspace_not_found、4012 data_not_found）也逐项返回，其他成功项不受影响。每项独立事务；实际删除项在提交后各自发送 work_item.deleted 通知，不整体原子，结果顺序与请求一致且不去重。\n\n**幂等与计数**：有效收件人无匹配项或重复删除仍为 code=200、deleted_count=0，并计入 success_count；实际删除返回 deleted_count=1。响应只有 success_count/failure_count/results，不提供汇总 deleted_count。emoo 不保留删除历史；同 key 重推会新建待办，调用方应避免迟到重推。\n\n**限流按请求计数**：单次 batch 只消耗 1 次请求额度，与条目数无关；同一 API Key / OAuth Client 的所有受限 OpenAPI 共享分钟额度（默认 300 次请求/分钟，工作区可配置）。超限整批拒绝（HTTP 429、code=4154 rate_limit_exceeded），无任何删除。\n\n**权限与推送一致**：OAuth Client 无用户身份的服务调用默认放行；API Key 需绑定用户具备 WS_MESSAGE ADD 权限。thread_key 未绑定来源系统，请遵守工作区内全局唯一的系统前缀约定。",
+        "operationId": "batchDeleteMessage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/BatchDeleteMessageRequest" },
+              "examples": {
+                "delete_and_retry": {
+                  "summary": "同一配对首次删除与幂等重试",
+                  "value": {
+                    "messages": [
+                      { "thread_key": "oa:design-8821", "emoo_user_id": "ou_aaa" },
+                      { "thread_key": "oa:design-8821", "emoo_user_id": "ou_aaa" }
+                    ]
+                  }
+                },
+                "partial_failure": {
+                  "summary": "分别指定收件人，其中一人不在当前工作区",
+                  "value": {
+                    "messages": [
+                      { "thread_key": "oa:design-8821", "emoo_user_id": "ou_aaa" },
+                      { "thread_key": "oa:design-8821", "emoo_user_id": "ou_missing" }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "整体受理成功（code=200）；逐项字段错误 code=400，逐项业务错误如 4006 workspace_not_found、4012 data_not_found。deleted_count=0 仍计成功，不回滚其他成功项。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/BatchDeleteMessageResponse" },
+                "examples": {
+                  "delete_and_retry": {
+                    "summary": "一条实际删除，一条幂等成功",
+                    "value": {
+                      "code": 200,
+                      "message": "success",
+                      "data": {
+                        "success_count": 2,
+                        "failure_count": 0,
+                        "results": [
+                          { "index": 0, "code": 200, "message": "success", "data": { "thread_key": "oa:design-8821", "emoo_user_id": "ou_aaa", "deleted_count": 1 } },
+                          { "index": 1, "code": 200, "message": "success", "data": { "thread_key": "oa:design-8821", "emoo_user_id": "ou_aaa", "deleted_count": 0 } }
+                        ]
+                      }
+                    }
+                  },
+                  "partial_failure": {
+                    "summary": "一条成功，一条收件人不存在",
+                    "value": {
+                      "code": 200,
+                      "message": "success",
+                      "data": {
+                        "success_count": 1,
+                        "failure_count": 1,
+                        "results": [
+                          { "index": 0, "code": 200, "message": "success", "data": { "thread_key": "oa:design-8821", "emoo_user_id": "ou_aaa", "deleted_count": 1 } },
+                          { "index": 1, "code": 4012, "message": "data_not_found", "data": { "emoo_user_id": "ou_missing" } }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（OAuth Client / API Key 无效），整批拒绝",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "403": {
+            "description": "API Key 绑定用户缺少 WS_MESSAGE ADD 权限，整批拒绝",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+          },
+          "400": {
+            "description": "整批结构校验失败（body.code=400 validation_error）：顶层非对象、messages 缺失/非数组/空数组/超 50 条/含非对象项。不进行任何删除；条目对象内字段错误则由 HTTP 200 的 results 逐项返回。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          },
+          "429": {
+            "description": "限流超配额（body.code=4154 rate_limit_exceeded，data 含 retry_after/limit），整批拒绝且无任何删除。单次 batch 只消耗 1 次请求额度，同身份所有受限 OpenAPI 共享分钟额度。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/message/status/query": {
+      "post": {
+        "tags": ["工作项/消息推送与回调"],
+        "summary": "对账查询",
+        "description": "按 `thread_keys`（≤100，去重保序）返回各收件人的工作项状态。两个用途：**重试前查重**（该 key 是否已推过、落给了谁）与**状态对账**（分批扫全量 key 对比 outbox）。\n\n`done_source` 区分完成来源：`source`=源系统核销、`user`=用户个人勾掉（**用户勾掉≠已处理**，催办名单应包含 status=pending 或 done_source=user 的收件人）、`null`=未完成。\n\n返回按请求顺序包含全部请求 key，从未推送过的 key 返回空 items；items 不分页（条目数 = 当初推送的 fan-out 人数）。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 需绑定用户具备 WS_MESSAGE ADD 权限，与推送对齐。",
+        "operationId": "queryMessageStatus",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MessageStatusQueryRequest" },
+              "examples": {
+                "batch_query": {
+                  "summary": "批量对账",
+                  "value": { "thread_keys": ["oa:approval-8821", "oa:approval-8822", "oa:approval-9999"] }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误（HTTP 仍 200）。可能错误码：\n- 4006 workspace_not_found\n- 4015 invalid_params（data.reason=thread_key_required，thread_keys 全为空白）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageStatusQueryResponse" },
+                "examples": {
+                  "query_success": {
+                    "summary": "对账结果（含未推过的 key 与勾掉用户）",
+                    "value": {
+                      "code": 200,
+                      "message": "success",
+                      "data": {
+                        "results": [
+                          {
+                            "thread_key": "oa:approval-8821",
+                            "items": [
+                              { "emoo_user_id": "ou_aaa", "item_id": 1001, "status": "pending", "has_read": false, "done_source": null, "due_at": "2026-09-10T10:00:00Z", "updated_at": "2026-09-09T09:00:00Z" },
+                              { "emoo_user_id": "ou_bbb", "item_id": 1002, "status": "done", "has_read": true, "done_source": "user", "due_at": "2026-09-10T10:00:00Z", "updated_at": "2026-09-09T10:00:00Z" }
+                            ]
+                          },
+                          { "thread_key": "oa:approval-9999", "items": [] }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（OAuth Client / API Key 无效）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：thread_keys 缺失/空数组/超 100 条、含空串或纯空白串、单项超 128 字符。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          },
+          "429": {
+            "description": "限流超配额（body.code=4154 rate_limit_exceeded，data 含 retry_after/limit）。默认 300 次/分钟，按 API Key / OAuth Client 分别计数，工作区可配置。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/read": {
+      "post": {
+        "tags": ["工作项/个人管理"],
+        "summary": "批量标记已读/未读",
+        "description": "批量更新当前用户工作项的已读状态（未读角标消除）。任一 id 不属于当前用户则整体拒绝。",
+        "operationId": "markWorkItemsRead",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/MarkReadRequest" },
+              "example": { "has_read": true, "item_ids": [1, 2, 3] }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（任一 item_id 不存在或不属于当前用户，data.item_id=第一个缺失项）\n- 4015 invalid_params（item_ids 重复）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MarkReadResponse" },
+                "example": { "code": 200, "message": "success", "data": { "item_ids": [1, 2, 3], "has_read": true } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败。可能场景：item_ids 为空、has_read 缺失。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/statistic": {
+      "get": {
+        "tags": ["工作项/个人管理"],
+        "summary": "首页待办统计",
+        "description": "返回当前用户待办的分组计数（外皮首页待办区角标/分组 tab 数据源）。",
+        "operationId": "getWorkItemStatistic",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/StatisticResponse" },
+                "example": { "code": 200, "message": "success", "data": { "work_item_pending_count": 12, "work_item_unread_count": 3, "work_item_expire_today_count": 2, "work_item_expire_in3_days_count": 5, "work_item_done_count": 40 } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/send": {
+      "post": {
+        "tags": ["工作项/个人管理"],
+        "summary": "直发待办",
+        "description": "给成员/用户组逐人落推送待办（口径同对话 send_message 确认卡）。recipient_open_ids 与 group_ids 至少一项，收件人并集去重后送达。",
+        "operationId": "sendWorkItemDirect",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/DirectSendRequest" },
+              "example": { "recipient_open_ids": ["ou_xxx", "ou_yyy"], "content": "请各位在本周五前完成季度盘点", "due_at": "2026-12-01", "track_progress": true }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（open_id 或 group_id 不存在/不属于本 workspace）\n- 4015 invalid_params（收件人与用户组都为空）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DirectSendResponse" },
+                "example": { "code": 200, "message": "success", "data": { "approval_id": "appr_send_1", "total": 8 } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败。可能场景：content 缺失/超 2000 字、due_at 非 YYYY-MM-DD。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/sent": {
+      "get": {
+        "tags": ["工作项/消息推送与回调"],
+        "summary": "「我发出的」批次列表",
+        "description": "本人确认且执行成功的直发/群发批次 + 收件人进度聚合（发送侧管理页面数据源）。",
+        "operationId": "listSentBatches",
+        "parameters": [
+          { "name": "current_page", "in": "query", "required": false, "schema": { "type": "integer", "default": 1 } },
+          { "name": "page_size", "in": "query", "required": false, "schema": { "type": "integer", "default": 20 } },
+          { "name": "status", "in": "query", "required": false, "schema": { "type": "string", "enum": ["all", "pending", "done", "withdrawn"], "default": "all" }, "description": "all=全部 / pending=进行中（有收件人未办）/ done=已完成（全员办结）/ withdrawn=已撤回" },
+          { "name": "keyword", "in": "query", "required": false, "schema": { "type": "string", "maxLength": 100 }, "description": "关键词（大小写不敏感）：匹配正文、发送时所选成员/用户组名、实际收件人姓名" }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SentBatchListResponse" },
+                "example": { "code": 200, "message": "success", "data": { "total": 1, "page_size": 20, "current_page": 1, "total_pages": 1, "results": [{ "approval_id": "appr_send_1", "title": "请各位在本周五前...", "content": "请各位在本周五前完成季度盘点", "sent_at": "2026-01-01T00:00:00Z", "due_at": "2026-12-01", "withdrawn": false, "withdrawn_by_admin": false, "track_item_id": 9, "track_status": "active", "total": 8, "done": 3, "unread": 2, "recipients": [{ "type": "group", "id": 7, "name": "采购部", "avatar_url": "" }] }] } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/sent/delete": {
+      "post": {
+        "tags": ["工作项/消息推送与回调"],
+        "summary": "批量归档发送记录",
+        "description": "软隐藏发起人侧批次（收件人条目不受影响）；已跟进的联动移除追踪项。",
+        "operationId": "deleteSentBatches",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SentDeleteRequest" },
+              "example": { "approval_ids": ["appr_send_1"] }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（批次不存在）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SentDeleteResponse" },
+                "example": { "code": 200, "message": "success", "data": { "deleted": 1, "approval_ids": ["appr_send_1"] } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败。可能场景：approval_ids 为空/超 50 个。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/sent/{approval_id}/recipients": {
+      "parameters": [
+        { "name": "approval_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "批次 id" }
+      ],
+      "get": {
+        "tags": ["工作项/消息推送与回调"],
+        "summary": "批次收件人名单",
+        "description": "批次正文全文 + 收件人逐人状态。仅批次发起人或工作区管理员可读，其余一律 4012 data_not_found 不区分原因（业务码，非 HTTP 404，不泄露存在性）。",
+        "operationId": "listSentRecipients",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（批次不存在或非发起人且非工作区管理员）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SentRecipientsResponse" },
+                "example": { "code": 200, "message": "success", "data": { "content": "请各位在本周五前完成季度盘点", "due_at": "2026-12-01", "withdrawn": false, "withdrawn_by_admin": false, "track_item_id": 9, "track_status": "active", "recipients": [{ "user_id": 5, "name": "张三", "avatar_url": "", "status": "done", "done_at": "2026-01-02T00:00:00Z", "has_read": true }] } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/sent/{approval_id}/withdraw": {
+      "parameters": [
+        { "name": "approval_id", "in": "path", "required": true, "schema": { "type": "string" } }
+      ],
+      "post": {
+        "tags": ["工作项/消息推送与回调"],
+        "summary": "撤回批次",
+        "description": "发起人撤回：pending 收件项删除（实时移除），已办/已勾条目保留，追踪项定格「已撤回 x/y」；幂等。工作区管理员可代撤：全量硬删（含已办与追踪项），落 withdrawn_by_admin 审计痕迹。",
+        "operationId": "withdrawSentBatch",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（批次不存在或非发起人且非工作区管理员）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/WithdrawSentResponse" },
+                "example": { "code": 200, "message": "success", "data": { "withdrawn": true, "remaining": 3, "total": 8 } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/work_item/sent/{approval_id}/track": {
+      "parameters": [
+        { "name": "approval_id", "in": "path", "required": true, "schema": { "type": "string" } }
+      ],
+      "post": {
+        "tags": ["工作项/消息推送与回调"],
+        "summary": "批次跟进为待办",
+        "description": "幂等创建/复活发送人回执追踪待办（收件人不受影响）；再次调用返回现有追踪项。仅批次发起人可跟进，管理员不代跟进（4042）。",
+        "operationId": "trackSentBatch",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（批次不存在或非发起人且非工作区管理员）\n- 4042 permission_denied（工作区管理员不可代跟进，仅发起人）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TrackSentResponse" },
+                "example": { "code": 200, "message": "success", "data": { "track_item_id": 9, "track_status": "active" } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    }
+  }
+}
