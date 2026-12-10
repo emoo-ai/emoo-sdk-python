@@ -9,6 +9,7 @@ description: 在现有 Python 项目接入 EMOO，包括企业搜索、知识库
 
 ## 先确定身份
 
+- 公网使用 HTTPS。显式配置的非本地 HTTP 会告警且明文传输凭证，仅适用于可信隔离网络。不要自动降级。非本地 SSO 保持 HTTPS。
 - 从部署配置读取 EMOO_BASE_URL（根地址）。固定用户仅配置 EMOO_API_KEY。可信服务配置 EMOO_CLIENT_ID 和 EMOO_CLIENT_SECRET。不要同时配置两组，不打印密钥，不传给浏览器或模型。
 - `python -m emoo check` 只读取工作区。仅在获准访问的环境运行。用户操作通过可信会话映射取得 open_id，禁止直接信任请求参数。应用凭证持有者可代表工作区成员，不能交给不受信的插件。
 - 已有 EMOO 登录时安装 sso 可选依赖，使用独立 SSO 凭证。EmooSSO.begin() 的 Login 存在服务端并绑定浏览器，回调一次性取出后 finish(login, code=..., state=...)。每次请求用 await sso.user(api, access_token) 取得核验后的用户视图。验证失败就拒绝访问。退出通知用 verify_logout 校验，按 jti 去重、sid 撤销本地会话。应用自行管理 Cookie 和本地权限。

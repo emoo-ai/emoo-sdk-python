@@ -23,6 +23,7 @@ from typing import Any
 
 import httpx
 
+from .._base import EmooError
 from .._http import http_client as new_client
 from .types import (
     DownloadUrlResult,
@@ -37,9 +38,27 @@ from .types import (
     UploadMethod,
 )
 
-__all__ = ["FilesAPI", "upload_to_storage"]
+__all__ = [
+    "FilesAPI", "upload_to_storage", "upload_timeout", "storage_client",
+    "UPLOAD_CONNECT_TIMEOUT", "UPLOAD_READ_TIMEOUT", "UPLOAD_WRITE_TIMEOUT",
+]
+
+UPLOAD_CONNECT_TIMEOUT = 10.0
+UPLOAD_READ_TIMEOUT = 120.0
+UPLOAD_WRITE_TIMEOUT = 300.0
 
 _MAX_BATCH = 20
+
+
+def storage_client(*, timeout: float = 30.0) -> httpx.AsyncClient:
+    """批量附件传输复用的客户端。发送后移除签名查询串，避免进入 HTTP 日志。"""
+    return new_client(timeout=timeout)
+
+
+def upload_timeout() -> httpx.Timeout:
+    """仅用于对象存储直传。写超时限制相邻数据块的等待时间。"""
+    return httpx.Timeout(connect=UPLOAD_CONNECT_TIMEOUT, pool=UPLOAD_CONNECT_TIMEOUT,
+                         read=UPLOAD_READ_TIMEOUT, write=UPLOAD_WRITE_TIMEOUT)
 
 
 class FilesAPI:
@@ -70,7 +89,11 @@ class FilesAPI:
             "/open-api/v1/data/files/upload-credentials",
             json={"files": body_files},
         )
-        return [UploadCredentialsResult.model_validate(item) for item in raw]
+        creds = [UploadCredentialsResult.model_validate(item) for item in raw]
+        keys = {cred.file_key for cred in creds}
+        if len(creds) != len(files) or len(keys) != len(files) or not all(keys):
+            raise EmooError("invalid_response", "上传凭证缺失或重复，请检查文件服务", 502)
+        return creds
 
     async def confirm(
         self,
@@ -94,7 +117,12 @@ class FilesAPI:
             "/open-api/v1/data/files/confirm",
             json={"files": body_files},
         )
-        return [FileConfirmResult.model_validate(item) for item in raw]
+        results = [FileConfirmResult.model_validate(item) for item in raw]
+        keys = [item["file_key"] for item in body_files]
+        by_key = {item.file_key: item for item in results}
+        if len(results) != len(keys) or len(by_key) != len(keys) or by_key.keys() != set(keys):
+            raise EmooError("invalid_response", "文件确认结果与上传凭证不匹配", 502)
+        return [by_key[key] for key in keys]
 
     async def download_url(self, file_key: str) -> str:
         """GET /data/files/download-url — 拿 24h 有效下载链接。
@@ -113,7 +141,7 @@ class FilesAPI:
         return DownloadUrlResult.model_validate(raw).url
 
     async def extract_content(
-        self, file_keys: list[str]
+        self, file_keys: list[str], *, timeout: float | None = None
     ) -> list[ExtractOutcome]:
         """POST /data/files/extract-content — 批量解析文件内容为纯文本（1-20 个）。
 
@@ -131,7 +159,7 @@ class FilesAPI:
         解析能力取决于平台：SaaS 不走 OCR，图片与纯扫描 PDF 通常取不到文本
         （图片带 `reason=image_parse_skipped`）。自部署配置 MinerU 后图片与
         PDF 可解析为 markdown，同步等待最长约 10 分钟（结果缓存 24h）——会
-        超过本 client 的默认超时（30s），以 httpx 超时异常结束。
+        超过客户端默认超时（30s）。可传 timeout=300 单独延长本次请求的等待秒数。
         """
         if not 1 <= len(file_keys) <= _MAX_BATCH:
             raise ValueError(
@@ -142,6 +170,7 @@ class FilesAPI:
             "POST",
             "/open-api/v1/data/files/extract-content",
             json={"file_keys": file_keys},
+            **({"timeout": timeout} if timeout is not None else {}),
         )
         results = [ExtractContentResult.model_validate(item) for item in raw]
         by_key = {r.file_key: r for r in results}
@@ -200,10 +229,10 @@ async def upload_to_storage(
     """
     headers = dict(upload.headers or {})
     owns_client = http_client is None
-    client = http_client or new_client()
+    client = http_client or storage_client()
     try:
         if upload.method == UploadMethod.PUT:
-            resp = await client.put(upload.url, content=data, headers=headers)
+            resp = await client.put(upload.url, content=data, headers=headers, timeout=upload_timeout())
         elif upload.method == UploadMethod.POST:
             file_field = upload.file_field or "file"
             resp = await client.post(
@@ -211,6 +240,7 @@ async def upload_to_storage(
                 data=dict(upload.form_fields or {}),
                 files={file_field: data},
                 headers=headers,
+                timeout=upload_timeout(),
             )
         else:
             raise ValueError(

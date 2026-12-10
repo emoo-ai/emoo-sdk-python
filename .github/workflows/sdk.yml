@@ -77,3 +77,7 @@ jobs:
       - run: python3 scripts/release.py
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: 校验正式附件并同步到私有分发分支
+        run: python3 -m scripts.distribute
+        env:
+          GH_TOKEN: ${{ github.token }}

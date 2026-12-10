@@ -599,3 +599,72 @@ async def test_http_401_raises() -> None:
             )
         assert exc.value.status_code == 401
     await client.close()
+
+
+@pytest.mark.parametrize("method", ["PUT", "POST"])
+@pytest.mark.parametrize("reuse", [False, True])
+async def test_storage_timeouts_are_request_local(method, reuse):
+    from emoo.kb_files.client import upload_timeout
+
+    upload = UploadInstruction.model_validate(
+        _upload_instruction(method=method, url=f"{STORAGE_URL}/large")
+    )
+    expected = dict(connect=10.0, pool=10.0, read=120.0, write=300.0)
+    assert upload_timeout().as_dict() == expected
+    async with httpx.AsyncClient(timeout=5) as shared, respx.mock() as router:
+        route = router.request(method, upload.url).respond(200)
+        await upload_to_storage(b"data", upload, http_client=shared if reuse else None)
+        assert route.calls.last.request.extensions["timeout"] == expected
+        assert shared.timeout == httpx.Timeout(5)
+        assert not shared.is_closed
+
+
+async def test_signed_storage_query_sent_but_not_logged(monkeypatch, caplog):
+    import logging
+    from emoo.kb_files import storage_client
+
+    async def receive(self, request):
+        assert request.url.params["sig"] == "private-signature"
+        return httpx.Response(403)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", receive)
+    caplog.set_level(logging.INFO, logger="httpx")
+    async with storage_client() as client:
+        response = await client.get("https://storage.test/file?sig=private-signature")
+        with pytest.raises(httpx.HTTPStatusError) as error:
+            response.raise_for_status()
+    assert "private-signature" not in caplog.text
+    assert "private-signature" not in str(error.value)
+
+
+async def test_parse_timeout_is_local_to_the_request():
+    client = _client()
+    try:
+        with respx.mock(base_url=BASE_URL) as router:
+            route = router.post("/open-api/v1/data/files/extract-content").respond(json=_envelope([]))
+            await client.kb_files.extract_content(["large"], timeout=300)
+            await client.kb_files.extract_content(["normal"])
+            first, second = [call.request for call in route.calls]
+            assert first.extensions["timeout"]["read"] == 300
+            assert second.extensions["timeout"]["read"] == 30
+            assert first.headers["Emoo-User-Id"] == DEFAULT_USER_ID
+            assert json.loads(first.content) == {"file_keys": ["large"]}
+    finally:
+        await client.close()
+
+
+async def test_reject_incomplete_upload_and_wrong_confirmation():
+    client = _client()
+    info = dict(file_name="report.pdf", file_size=123)
+    try:
+        with respx.mock(base_url=BASE_URL) as router:
+            router.post("/open-api/v1/data/files/upload-credentials").respond(json=_envelope([]))
+            with pytest.raises(EmooError, match="上传凭证"):
+                await client.kb_files.upload_credentials([info])
+            router.post("/open-api/v1/data/files/confirm").respond(
+                json=_envelope([dict(file_key="other", url=STORAGE_URL)])
+            )
+            with pytest.raises(EmooError, match="确认结果"):
+                await client.kb_files.confirm([dict(file_key="requested", **info)])
+    finally:
+        await client.close()

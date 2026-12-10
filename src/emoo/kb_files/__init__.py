@@ -3,7 +3,7 @@
 re-export DTO、API class 与直传 helper；`FilesAPI` 挂在 `Emoo.kb_files`。
 """
 
-from .client import FilesAPI, upload_to_storage
+from .client import FilesAPI, storage_client, upload_to_storage
 from .types import (
     DownloadUrlResult,
     ExtractContentResult,
@@ -20,6 +20,7 @@ from .types import (
 
 __all__ = [
     "FilesAPI",
+    "storage_client",
     "upload_to_storage",
     "UploadMethod",
     "UploadInstruction",

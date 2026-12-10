@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+import warnings
 from typing import Any
 
 import httpx
@@ -10,13 +11,18 @@ from .dev_gateway import DevGatewayAPI
 from ._base import EmooError, OAUTH_TOKEN_PATH, OAUTH_TOKEN_TTL_FALLBACK
 
 
-def deployment(url: str) -> str:
+def deployment(url: str, *, allow_http: bool = False) -> str:
     parsed = httpx.URL(url)
     if (not parsed.host or parsed.scheme not in {"https", "http"} or parsed.userinfo
             or parsed.query or parsed.fragment or parsed.path.rstrip("/").endswith("/open-api/v1")):
         raise ValueError("请填写 EMOO 部署根地址，不含凭证、查询参数或 /open-api/v1")
     if parsed.scheme == "http" and parsed.host not in {"localhost", "127.0.0.1", "::1"}:
-        raise ValueError("非本地部署请使用 HTTPS")
+        if not allow_http:
+            raise ValueError("非本地 SSO 请使用 HTTPS")
+        warnings.warn(
+            "EMOO Open API 配置了 HTTP，凭证和业务数据将明文传输。仅在可信隔离网络使用，公网请改用 HTTPS。",
+            RuntimeWarning, stacklevel=3,
+        )
     return str(parsed).rstrip("/")
 
 
@@ -62,7 +68,7 @@ class Session:
 
     def __init__(self, base_url: str, client_id: str | None, client_secret: str | None,
                  api_key: str | None, timeout: float):
-        self.base_url = deployment(base_url)
+        self.base_url = deployment(base_url, allow_http=True)
         if api_key is not None:
             if not api_key.startswith("emoo_"):
                 raise ValueError("请使用以 emoo_ 开头的固定用户 API Key")
@@ -106,7 +112,7 @@ class Session:
             return self.token
 
     async def send(self, method: str, path: str, user: str | None, *, stream: bool = False,
-                   params=None, json=None) -> httpx.Response:
+                   params=None, json=None, timeout: float | None = None) -> httpx.Response:
         if self.api_key and user is not None:
             raise ValueError("API Key 已绑定用户")
         if path == "/open-api/v1/chat/agent-messages" and (self.api_key or user):
@@ -117,14 +123,15 @@ class Session:
         }:
             raise ValueError("此接口需要用户身份，请使用 as_user(open_id)")
         headers = {"Emoo-User-Id": user} if user else {}
-        return await self._send(method, path, headers, stream=stream, params=params, json=json)
+        return await self._send(method, path, headers, stream=stream, params=params, json=json, timeout=timeout)
 
-    async def _send(self, method, path, headers, *, stream=False, params=None, json=None):
+    async def _send(self, method, path, headers, *, stream=False, params=None, json=None, timeout=None):
         if not path.startswith("/open-api/v1/") or any(part in (".", "..") for part in path.split("/")):
             raise ValueError("仅允许当前部署的 Open API 路径")
         token = await self.bearer()
         headers = {**headers, "Authorization": f"Bearer {token}"}
-        req = self.http.build_request(method, path, headers=headers, params=params, json=json)
+        options = {} if timeout is None else {"timeout": timeout}
+        req = self.http.build_request(method, path, headers=headers, params=params, json=json, **options)
         resp = await self.http.send(req, stream=stream)
         if resp.status_code == 401 and self.token == token:
             self.expires = 0
