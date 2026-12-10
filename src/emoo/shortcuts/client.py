@@ -45,7 +45,7 @@ class ShortcutsAPI:
         raw = await self._request("GET", _SHORTCUT_PATH)
         return [Shortcut.model_validate(item) for item in raw]
 
-    async def create(self, *, title: str, url: str) -> Shortcut:
+    async def create(self, *, title: str, url: str, icon_url: str | None = None) -> Shortcut:
         """POST /shortcut — 创建快捷方式，追加到列表末尾。
 
         每用户上限 10 个，超过返 4113 data_limit_exceeded（data.limit=10）。
@@ -57,13 +57,16 @@ class ShortcutsAPI:
             raise ValueError("ShortcutsAPI.create: title must be non-empty")
         if not url or not url.strip():
             raise ValueError("ShortcutsAPI.create: url must be non-empty")
-        raw = await self._request("POST", _SHORTCUT_PATH, json={"title": title, "url": url})
+        body = {"title": title, "url": url}
+        if icon_url is not None:
+            body["icon_url"] = icon_url
+        raw = await self._request("POST", _SHORTCUT_PATH, json=body)
         return Shortcut.model_validate(raw)
 
-    async def update(self, shortcut_id: int, *, title: str, url: str) -> Shortcut:
+    async def update(self, shortcut_id: int, *, title: str, url: str, icon_url: str | None = None) -> Shortcut:
         """PUT /shortcut/{id} — 整体覆盖更新标题和链接（两者都必填）。
 
-        排序值不受影响。错误码：4006 workspace_not_found；
+        icon_url 不传保留原图标，传空字符串清除。排序值不受影响。错误码：4006 workspace_not_found；
         4012 data_not_found（id 不存在或不属于当前用户）；
         HTTP 400 validation_error；4084。
         """
@@ -71,9 +74,10 @@ class ShortcutsAPI:
             raise ValueError("ShortcutsAPI.update: title must be non-empty")
         if not url or not url.strip():
             raise ValueError("ShortcutsAPI.update: url must be non-empty")
-        raw = await self._request(
-            "PUT", f"{_SHORTCUT_PATH}/{segment(shortcut_id)}", json={"title": title, "url": url}
-        )
+        body = {"title": title, "url": url}
+        if icon_url is not None:
+            body["icon_url"] = icon_url
+        raw = await self._request("PUT", f"{_SHORTCUT_PATH}/{segment(shortcut_id)}", json=body)
         return Shortcut.model_validate(raw)
 
     async def delete(self, shortcut_id: int) -> None:

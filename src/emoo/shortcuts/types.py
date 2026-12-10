@@ -15,14 +15,9 @@ __all__ = ["Shortcut"]
 
 
 class Shortcut(BaseModel):
-    """快捷方式对象。列表按 order,id 升序返回。
-
-    swagger 未标 required，四个字段按响应样例全量必填（strict——
-    emoo 若少发字段立刻 ValidationError，与 contracts.py 的 drift
-    检测语义一致）。
-    """
-
     id: int
     title: str
     url: str
     order: int
+    icon_url: str = ""
+    auto_icon_url: str = ""

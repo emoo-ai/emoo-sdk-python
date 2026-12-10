@@ -9,6 +9,112 @@ from pathlib import Path
 from ._base import segment
 
 
+# 开发助手用 operationId 找到 Python 入口。换令牌由客户端自动完成。
+_METHODS = {
+    "createAgent": ["agents.create"],
+    "listAgents": ["agents.list"],
+    "retrieveAgent": ["agents.retrieve"],
+    "partialUpdateAgent": ["agents.update"],
+    "destroyAgent": ["agents.delete"],
+    "pinAgent": ["agents.pin"],
+    "listApps": ["apps.list_apps"],
+    "listDocGroups": ["apps.list_doc_groups"],
+    "generateToken": [],
+    "listChats": ["chats.list"],
+    "createChat": ["chats.create"],
+    "addChatMessage": ["chats.send_message", "chats.stream_message"],
+    "addAgentMessage": ["chats.add_agent_message"],
+    "getChatMessages": ["chats.history"],
+    "updateChat": ["chats.rename"],
+    "deleteChat": ["chats.delete"],
+    "batchDeleteChats": ["chats.batch_delete"],
+    "stopGeneration": ["chats.stop_generation"],
+    "feedbackMessage": ["chats.set_feedback"],
+    "getMessageToolCalls": ["chats.tool_calls"],
+    "decideApproval": ["chats.decide_approval"],
+    "reviseApproval": ["chats.revise_approval"],
+    "downloadGeneratedFile": ["chats.download_generated_file"],
+    "listWsUsers": ["ws_users.list"],
+    "updateWsUsers": ["ws_users.update"],
+    "getCurrentUser": ["ws_users.me"],
+    "batchGetWsUsers": ["ws_users.batch_get"],
+    "listWsGroups": ["ws_groups.list"],
+    "createWsGroup": ["ws_groups.create"],
+    "batchGetWsGroups": ["ws_groups.batch_get"],
+    "partialUpdateWsGroup": ["ws_groups.update"],
+    "destroyWsGroup": ["ws_groups.delete"],
+    "listWsGroupMembers": ["ws_groups.list_members"],
+    "addWsGroupMembers": ["ws_groups.add_members"],
+    "removeWsGroupMember": ["ws_groups.remove_member"],
+    "createKbFile": ["kb_docs.register"],
+    "deleteKbFile": ["kb_docs.delete"],
+    "createKbFileBatch": ["kb_docs.register_batch"],
+    "getKbFilePermission": ["kb_docs.get_permission"],
+    "setKbFilePermission": ["kb_docs.set_permission"],
+    "getUploadCredentials": ["kb_files.upload_credentials"],
+    "confirmFileUpload": ["kb_files.confirm"],
+    "getFileDownloadUrl": ["kb_files.download_url"],
+    "extractFileContent": ["kb_files.extract_content"],
+    "createFolder": ["kb_folders.create"],
+    "updateFolder": ["kb_folders.update"],
+    "deleteFolder": ["kb_folders.delete"],
+    "listFolderItems": ["kb_folders.list_items"],
+    "createTable": ["kb_tables.create"],
+    "listTables": ["kb_tables.list"],
+    "updateTable": ["kb_tables.update"],
+    "deleteTable": ["kb_tables.delete"],
+    "getTable": ["kb_tables.get"],
+    "reorderColumns": ["kb_columns.reorder"],
+    "addColumn": ["kb_columns.add"],
+    "updateColumn": ["kb_columns.update"],
+    "deleteColumn": ["kb_columns.delete"],
+    "listPermissionStrategies": ["kb_table_permissions.list"],
+    "createPermissionStrategy": ["kb_table_permissions.create"],
+    "updatePermissionStrategy": ["kb_table_permissions.update"],
+    "deletePermissionStrategy": ["kb_table_permissions.delete"],
+    "insertRecords": ["kb_table_records.insert"],
+    "updateRecord": ["kb_table_records.update"],
+    "deleteRecords": ["kb_table_records.delete"],
+    "listRecords": ["kb_table_records.list"],
+    "batchUpdateRecords": ["kb_table_records.batch_update"],
+    "searchDocs": ["search.search"],
+    "aggregateData": ["search.aggregate"],
+    "getDocDetail": ["search.get_doc"],
+    "getSearchFilterCandidates": ["search.filter_candidates"],
+    "listDataByCursor": ["search.list_by_cursor"],
+    "createShortcut": ["shortcuts.create"],
+    "listShortcuts": ["shortcuts.list"],
+    "updateShortcut": ["shortcuts.update"],
+    "deleteShortcut": ["shortcuts.delete"],
+    "updateShortcutOrder": ["shortcuts.reorder"],
+    "createWorkItem": ["work_items.create"],
+    "listWorkItems": ["work_items.list"],
+    "getWorkItemDetail": ["work_items.get"],
+    "updateWorkItem": ["work_items.update"],
+    "deleteWorkItem": ["work_items.delete"],
+    "createWorkItemTag": ["work_items.create_tag"],
+    "listWorkItemTags": ["work_items.list_tags"],
+    "updateWorkItemTag": ["work_items.update_tag"],
+    "deleteWorkItemTag": ["work_items.delete_tag"],
+    "updateWorkItemTagOrder": ["work_items.reorder_tags"],
+    "pushMessage": ["messages.push_agent", "messages.push_normal"],
+    "deleteMessage": ["messages.delete"],
+    "updateMessageStatus": ["todos.update_status", "todos.resolve", "todos.reopen"],
+    "batchPushMessage": ["messages.batch_push"],
+    "batchDeleteMessage": ["messages.batch_delete"],
+    "queryMessageStatus": ["todos.query_status", "todos.status"],
+    "markWorkItemsRead": ["work_items.mark_read"],
+    "getWorkItemStatistic": ["work_items.statistic"],
+    "sendWorkItemDirect": ["work_items.send"],
+    "listSentBatches": ["work_items.list_sent"],
+    "deleteSentBatches": ["work_items.delete_sent"],
+    "listSentRecipients": ["work_items.list_sent_recipients"],
+    "withdrawSentBatch": ["work_items.withdraw_sent"],
+    "trackSentBatch": ["work_items.track_sent"],
+    "getWorkspace": ["workspace.get"],
+}
+
+
 @cache
 def _index():
     result = {}
@@ -33,7 +139,18 @@ def operations() -> dict[str, str]:
 def describe(name: str) -> dict:
     """只带回该操作引用的组件，方便开发助手离线读取。"""
     method, path, op, doc = _index()[name]
-    result = {"method": method, "path": path, "operation": op, "components": {}}
+    # OpenAPI 路径级参数由所有操作继承。同名且位置相同的操作级参数优先。
+    def key(param):
+        if "$ref" in param:
+            param = doc["components"]["parameters"][param["$ref"].split("/")[-1]]
+        return param["in"], param["name"]
+
+    shared = doc["paths"][path].get("parameters", [])
+    if shared:
+        params = {key(p): p for p in [*shared, *op.get("parameters", [])]}
+        op = dict(op, parameters=list(params.values()))
+    result = {"method": method, "path": path, "operation": op, "components": {},
+              "python_methods": _METHODS.get(name, [])}
 
     def visit(obj):
         if isinstance(obj, list):
@@ -50,7 +167,21 @@ def describe(name: str) -> dict:
                 visit(value)
 
     visit(op)
-    return deepcopy(result)
+    result = deepcopy(result)
+    # 平台已读写工号，原始 Swagger 暂未声明。保留随包快照以供逐文件比对。
+    schemas = result["components"].get("schemas", {})
+    for key in ("WsUserInfo", "UpdateWsUserItem", "UpdateWsUserFailedItem"):
+        if key in schemas:
+            schemas[key]["properties"].setdefault("employee_no", {
+                "type": "string", "nullable": True, "maxLength": 100,
+                "description": "成员工号。更新时省略或 null 保留，空字符串清除。",
+            })
+    if "UpdateWsUserFailedItem" in schemas:
+        failure = schemas["UpdateWsUserFailedItem"]["properties"]["failed_type"]
+        if "employee_no_exists" not in failure.get("enum", []):
+            failure.setdefault("enum", []).append("employee_no_exists")
+            failure["description"] = "open_id_not_found 表示成员不存在，employee_no_exists 表示工号已被占用"
+    return result
 
 
 def endpoint(name: str, path: dict) -> tuple[str, str]:

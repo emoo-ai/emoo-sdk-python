@@ -15,7 +15,7 @@ python scripts/assets.py
 
 ## 更新接口
 
-在 emooSearch 使用原有同步检查验证路由与文档。将 backend/apps/open/docs 中全部 *.swagger.json 同步到本仓 src/emoo/specs，删除已下线的快照，审查差异并提交 PR。SDK 按 operationId 自动识别普通 JSON 接口。变更操作名会影响调用者。新增服务身份、流式或二进制操作需单独检查。补充类型、常用方法、错误处理和用例。测试会逐项检查调用路由，无法替代与目标服务版本的真实联调。
+在 emooSearch 运行 `python scripts/verify_openapi_sync.py` 验证路由与文档。在 SDK 运行 `python scripts/check_openapi.py /path/to/emooSearch` 逐文件比较两仓契约，差异会令命令失败。两个私有仓库之间的检查需要同时有两份检出。将 backend/apps/open/docs 中全部 *.swagger.json 同步到本仓 src/emoo/specs，删除已下线的快照，审查差异并提交 PR。SDK 按 operationId 自动识别普通 JSON 接口。变更操作名会影响调用者。新增服务身份、流式或二进制操作需单独检查。更新 catalog 中的 Python 方法映射，补充类型、常用方法、错误处理和用例。CI 检查映射、继承参数、方法签名及同名模型字段。平台 4a0aabe6 已实现通讯录工号，尚未写入原始 Swagger，describe 会补上它。平台文档补齐后移除该补充。测试会逐项检查调用路由，无法替代与目标服务版本的真实联调。
 
 ## 发布规则
 

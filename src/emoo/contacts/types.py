@@ -6,7 +6,7 @@
 - ws_group（角色）：被 Agent scope 与表权限引用，group_name 在 workspace 内唯一。
 
 特殊语义：
-- `UpdateWsUserFailedItem.failed_type` 当前枚举仅 `open_id_not_found`，按 str 透传
+- `UpdateWsUserFailedItem.failed_type` 包含 `open_id_not_found` 和 `employee_no_exists`，按 str 透传
   不重复约束（emoo 后端可能扩展）。
 - PATCH 角色的 `group_desc` 三态在 client 层用 UNSET sentinel 处理，types 层不感知。
 - `avatar_url` 是 7 天有效期的签名 URL，不长期存储/缓存；无头像时为空字符串。
@@ -81,26 +81,29 @@ class WsUserInfo(BaseModel):
     email: str | None = None
     mobile_num: str | None = None
     avatar_url: str | None = None
+    employee_no: str | None = None
     ext_info: dict[str, Any] | None = None
 
 
 class UpdateWsUserItem(BaseModel):
-    """批量更新用户单条：open_id 必填，ws_username/ext_info 可选。"""
+    """批量更新用户单条：open_id 必填，ws_username/employee_no/ext_info 可选，工号传空字符串清除。"""
 
     open_id: str
     ws_username: str | None = None
+    employee_no: str | None = None
     ext_info: dict[str, Any] | None = None
 
 
 class UpdateWsUserFailedItem(BaseModel):
     """批量更新失败条目。
 
-    `failed_type` ∈ {open_id_not_found}（emoo 后端可能扩展，按 str 透传）。
+    `failed_type` ∈ {open_id_not_found, employee_no_exists}（emoo 后端可能扩展，按 str 透传）。
     """
 
     open_id: str
     failed_type: str
     ws_username: str | None = None
+    employee_no: str | None = None
     ext_info: dict[str, Any] | None = None
 
 

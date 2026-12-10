@@ -78,6 +78,8 @@ receipt = await api.todos.resolve(key)
 print(receipt["updated_count"])
 ```
 
+单条重开用 `await api.todos.reopen(key)`。批量用 `await api.todos.update_status(keys, "resolved")`（重开传 `"reopened"`）和 `await api.todos.query_status(keys)`，一次 1 到 100 个业务键，逐项检查返回结果。
+
 同一工作区同一人同键重推会更新并重新提醒。核销会影响同键的**全部收件人**。若按人分别办结，将收件人也放入键中。删除单个收件人的推送用 `await api.todos.delete(key, to=open_id)`。个人勾选完成和源系统核销有不同语义。
 
 | 能力 | Python 入口 |
@@ -89,13 +91,19 @@ print(receipt["updated_count"])
 | 消息和工作项 | messages、todos、work_items |
 | 智能体、对话、快捷方式 | agents、chats、shortcuts |
 
-需要全部字段时，使用 `python -m emoo schema listRecords` 查看单个操作的请求和响应，按 operationId 调用。普通接口返回解包后的 data，传参保留服务端字段名。令牌由 SDK 管理。流式对话使用 `chats.stream_message`，提前停止消费时用 `contextlib.aclosing` 关闭流。生成文件下载返回包含内容和文件名的对象。
+需要全部字段时，使用 `python -m emoo schema listRecords` 查看单个操作的请求、响应和对应的 `python_methods`。也可按 operationId 调用。普通接口返回解包后的 data，传参保留服务端字段名。令牌由 SDK 管理。流式对话使用 `chats.stream_message`，提前停止消费时用 `contextlib.aclosing` 关闭流。生成文件下载返回包含内容和文件名的对象。
 
 ```python
 rows = await user.call("listRecords", body={"table_name": "采购订单"})
 agent = await user.call("retrieveAgent", path={"ws_agent_key": agent_key})
 items = await user.call("listWorkItems", query={"page_size": 10})
 ```
+
+## 接口范围
+
+随包契约对应 101 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
+
+另有 5 个内部开发网关接口，仅供受信开发工具通过未绑定用户的 OAuth 客户端 `api.dev_gateway` 使用。支持能力探测、创建、读取、续期、撤销会话和带会话注册开发 Agent。浏览器授权及网关长连接仍由宿主处理。内部接口不进入公开操作目录。
 
 ## 授权与异常
 
