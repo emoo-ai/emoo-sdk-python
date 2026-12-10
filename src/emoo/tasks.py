@@ -4,6 +4,7 @@ import asyncio
 import mimetypes
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from ._base import require_nonempty
 from .kb_docs import DocsAPI, KbFileDoc
@@ -45,18 +46,37 @@ class Todos:
             from_title=source, detail_link=link, thread_key=key, due_at=due_at,
         )
 
+    @staticmethod
+    def _keys(keys: list[str]) -> list[str]:
+        if not isinstance(keys, list) or not 1 <= len(keys) <= 100:
+            raise ValueError("请提供 1 到 100 个待办业务键")
+        for key in keys:
+            require_nonempty(key, field="key", fn="todos")
+        return keys
+
+    async def update_status(self, thread_keys: list[str], status: Literal["resolved", "reopened"]) -> list[dict]:
+        """按业务键批量核销或重开，影响同工作区同键的所有收件人。"""
+        if status not in ("resolved", "reopened"):
+            raise ValueError("状态必须是 resolved 或 reopened")
+        result = await self._request("POST", "/open-api/v1/message/status",
+                                     json={"thread_keys": self._keys(thread_keys), "status": status})
+        return result["results"]
+
+    async def query_status(self, thread_keys: list[str]) -> list[dict]:
+        """批量对账，保留每个业务键和全部收件人的状态。"""
+        result = await self._request("POST", "/open-api/v1/message/status/query",
+                                     json={"thread_keys": self._keys(thread_keys)})
+        return result["results"]
+
     async def resolve(self, key: str) -> dict:
         """核销本工作区同 key 的全部收件人，检查 updated_count。"""
-        require_nonempty(key, field="key", fn="todos.resolve")
-        result = await self._request("POST", "/open-api/v1/message/status",
-                                     json={"thread_keys": [key], "status": "resolved"})
-        return result["results"][0]
+        return (await self.update_status([key], "resolved"))[0]
+
+    async def reopen(self, key: str) -> dict:
+        return (await self.update_status([key], "reopened"))[0]
 
     async def status(self, key: str) -> list[dict]:
-        require_nonempty(key, field="key", fn="todos.status")
-        result = await self._request("POST", "/open-api/v1/message/status/query",
-                                     json={"thread_keys": [key]})
-        return result["results"][0]["items"]
+        return (await self.query_status([key]))[0]["items"]
 
     async def delete(self, key: str, *, to: str):
         return await self._messages.delete(thread_key=key, emoo_user_id=to)

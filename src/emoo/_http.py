@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 
+from .dev_gateway import DevGatewayAPI
 from ._base import EmooError, OAUTH_TOKEN_PATH, OAUTH_TOKEN_TTL_FALLBACK
 
 
@@ -57,6 +58,8 @@ def unpack(response: httpx.Response) -> Any:
 
 
 class Session:
+    """宿主适配用的共享连接。每次调用显式传入已验证身份。"""
+
     def __init__(self, base_url: str, client_id: str | None, client_secret: str | None,
                  api_key: str | None, timeout: float):
         self.base_url = deployment(base_url)
@@ -74,6 +77,18 @@ class Session:
         self.token = ""
         self.expires = 0.0
         self.http = http_client(self.base_url, timeout)
+        self.dev_gateway = DevGatewayAPI(self._gateway_request)
+
+    async def _gateway_request(self, method, path, *, headers=None, json=None):
+        if self.api_key:
+            raise ValueError("开发网关需要 OAuth 应用凭证")
+        return unpack(await self._send(method, path, headers or {}, json=json))
+
+    async def request(self, method, path, user, **kwargs):
+        return unpack(await self.send(method, path, user, **kwargs))
+
+    async def close(self):
+        await self.http.aclose()
 
     async def bearer(self) -> str:
         if self.api_key:
@@ -92,8 +107,8 @@ class Session:
 
     async def send(self, method: str, path: str, user: str | None, *, stream: bool = False,
                    params=None, json=None) -> httpx.Response:
-        if not path.startswith("/open-api/v1/") or any(part in (".", "..") for part in path.split("/")):
-            raise ValueError("仅允许当前部署的 Open API 路径")
+        if self.api_key and user is not None:
+            raise ValueError("API Key 已绑定用户")
         if path == "/open-api/v1/chat/agent-messages" and (self.api_key or user):
             raise ValueError("Agent 主动推送请使用未绑定用户的 OAuth 应用客户端")
         if not self.api_key and not user and path not in {
@@ -101,10 +116,14 @@ class Session:
             "/open-api/v1/message/status", "/open-api/v1/message/status/query",
         }:
             raise ValueError("此接口需要用户身份，请使用 as_user(open_id)")
+        headers = {"Emoo-User-Id": user} if user else {}
+        return await self._send(method, path, headers, stream=stream, params=params, json=json)
+
+    async def _send(self, method, path, headers, *, stream=False, params=None, json=None):
+        if not path.startswith("/open-api/v1/") or any(part in (".", "..") for part in path.split("/")):
+            raise ValueError("仅允许当前部署的 Open API 路径")
         token = await self.bearer()
-        headers = {"Authorization": f"Bearer {token}"}
-        if user:
-            headers["Emoo-User-Id"] = user
+        headers = {**headers, "Authorization": f"Bearer {token}"}
         req = self.http.build_request(method, path, headers=headers, params=params, json=json)
         resp = await self.http.send(req, stream=stream)
         if resp.status_code == 401 and self.token == token:

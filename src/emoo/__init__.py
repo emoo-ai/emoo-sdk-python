@@ -5,7 +5,7 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Any, Self
 
 from ._base import EmooError
-from ._http import Session, unpack
+from ._http import Session
 from .agents import AgentsAPI
 from .apps import AppsAPI
 from .catalog import describe, endpoint, operations
@@ -29,7 +29,7 @@ try:
 except PackageNotFoundError:
     __version__ = "source"
 
-__all__ = ["Emoo", "EmooError", "UserAPI", "operations", "describe", "__version__"]
+__all__ = ["Emoo", "EmooError", "UserAPI", "OpenAPI", "Session", "operations", "describe", "__version__"]
 
 
 def _identity(value: str) -> str:
@@ -38,10 +38,10 @@ def _identity(value: str) -> str:
     return value
 
 
-class _API:
-    def __init__(self, session: Session, user_id: str | None):
-        self._session = session
-        self._user = user_id
+class OpenAPI:
+    """宿主适配入口。子类在每次请求时提供身份和传输，复用所有公开资源。"""
+
+    def __init__(self):
         self.workspace = WorkspaceAPI(self._request)
         self.ws_users = UsersAPI(self._request)
         self.ws_groups = GroupsAPI(self._request)
@@ -63,10 +63,10 @@ class _API:
         self.todos = Todos(self.messages, self._request)
 
     async def _request(self, method, path, **kwargs):
-        return unpack(await self._session.send(method, path, self._user, **kwargs))
+        raise NotImplementedError
 
     async def _request_stream(self, method, path, **kwargs):
-        return await self._session.send(method, path, self._user, stream=True, **kwargs)
+        raise NotImplementedError
 
     async def call(self, operation: str, *, path: dict | None = None,
                    query: dict | None = None, body: Any = None) -> Any:
@@ -81,6 +81,19 @@ class _API:
                 raise ValueError("流式对话请使用 chats.stream_message()")
             body = dict(body or {}, stream=False)
         return await self._request(method, route, params=query, json=body)
+
+
+class _API(OpenAPI):
+    def __init__(self, session: Session, user_id: str | None):
+        self._session = session
+        self._user = user_id
+        super().__init__()
+
+    async def _request(self, method, path, **kwargs):
+        return await self._session.request(method, path, self._user, **kwargs)
+
+    async def _request_stream(self, method, path, **kwargs):
+        return await self._session.send(method, path, self._user, stream=True, **kwargs)
 
 
 class UserAPI(_API):
@@ -99,6 +112,12 @@ class Emoo(_API):
             user_id = _identity(user_id)
         super().__init__(Session(base_url, client_id, client_secret, api_key, timeout), user_id)
 
+    @property
+    def dev_gateway(self):
+        if self._user or self._session.api_key:
+            raise ValueError("开发网关请使用未绑定用户的 OAuth 应用客户端")
+        return self._session.dev_gateway
+
     @classmethod
     def from_env(cls) -> Self:
         """显式指定部署，避免将私有化凭证意外发送到其他环境。"""
@@ -112,7 +131,7 @@ class Emoo(_API):
         return UserAPI(self._session, _identity(open_id))
 
     async def close(self) -> None:
-        await self._session.http.aclose()
+        await self._session.close()
 
     async def __aenter__(self) -> Self:
         return self

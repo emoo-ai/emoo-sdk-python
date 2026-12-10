@@ -195,6 +195,8 @@ class SearchAPI:
         *,
         keyword: str | None = None,
         ws_agent_key: str | None = None,
+        current_page: int | None = None,
+        page_size: int | None = None,
         text_format: str | None = None,
         filter_conditions: list[list[FilterCondition | dict[str, Any]]] | None = None,
     ) -> FilterCandidates | None:
@@ -204,6 +206,7 @@ class SearchAPI:
         `ws_app.ws_app_key` 口径），权限口径同 /search，可与 search 并行
         调用。返回作者/分组/应用三维度候选值与计数。
 
+        分页参数按契约透传，当前服务端返回候选集合，不对候选分页。
         swagger 标注 data 可空仅是防御异常场景——正常路径 keyword 为空也
         返回空候选对象（各维度空列表），不为 null；data 为 null 时返回 None。
 
@@ -212,8 +215,8 @@ class SearchAPI:
         body = _build_search_body(
             keyword=keyword,
             ws_agent_key=ws_agent_key,
-            current_page=None,
-            page_size=None,
+            current_page=current_page,
+            page_size=page_size,
             text_format=text_format,
             filter_conditions=filter_conditions,
         )

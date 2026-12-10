@@ -27,8 +27,8 @@ async def find(keyword):
 
 - 上传并登记文件用 await user.knowledge.upload(path, folder_id=...)。确认目标目录和可见范围。
 - 数据表用 user.kb_table_records.list / insert / update。先查真实表和字段，不猜键名。
-- 推送用 await api.todos.send(to=open_id, title=title, key=key, source="ERP")。业务键带系统前缀。同工作区同键的所有收件人都会被 resolve(key) 核销。超时后先 status(key)，不要盲目重发。
+- 推送用 await api.todos.send(to=open_id, title=title, key=key, source="ERP")。业务键带系统前缀。同工作区同键的所有收件人都会被 resolve(key) 核销。超时后先 status(key)，不要盲目重发。重开用 reopen(key)，批量状态变更和查询用 update_status(thread_keys, status)、query_status(thread_keys)。
 - 普通对话用 chats.send_message，流式用 chats.stream_message。批量写入检查逐项结果。
-- 方法不确定时运行 `python -m emoo schema` 查 operationId，再运行 `python -m emoo schema listRecords` 查看这一项的字段与响应。通用调用示例为 `await user.call("listRecords", body={"table_key": key})`，路径和查询参数分别传 path、query。返回值已经解开 data，HTTP 200 的业务失败也会抛 EmooError。
+- 方法不确定时运行 `python -m emoo schema` 查 operationId，再运行 `python -m emoo schema listRecords` 查看这一项的字段、响应和 python_methods。目录权限缺失时不能推断有权。通用调用示例为 `await user.call("listRecords", body={"table_key": key})`，路径和查询参数分别传 path、query。返回值已经解开 data，HTTP 200 的业务失败也会抛 EmooError。
 
 先用模拟响应验证代码。对真实工作区的发送、写入、删除必须在用户授权范围内执行。汇报时区分模拟验证与实际联调。

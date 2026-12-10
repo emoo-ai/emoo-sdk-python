@@ -41,16 +41,7 @@ class FolderInfo(BaseModel):
 
 
 class FolderItem(BaseModel):
-    """folder 直接 children 列表项（folder/table/document 混合）。
-
-    swagger 明确：下列字段在 OpenAPI items 接口恒为 null，但模型按 swagger
-    字面对齐保留——后端如果将来返值不必再改模型：
-    - file_key / file_name：document 专用（文件标识 / 文件名）
-    - folder_order：table/document 在 folder 内的排序值
-    - record_count：table 专用记录数
-    - can_delete：当前用户是否有删除权限
-    - has_children：folder 专用是否有可见子节点
-    """
+    """目录直属项。权限由服务端计算，缺少标记时保留 None。"""
 
     type: FolderItemType
     id: int
@@ -66,7 +57,10 @@ class FolderItem(BaseModel):
     file_name: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
-    # 下列字段 swagger 标注「OpenAPI items 接口恒为 null」
+    source_type: str | None = None
+    can_view: bool | None = None
+    can_create: bool | None = None
+    can_manage: bool | None = None
     folder_order: int | None = None
     record_count: int | None = None
     can_delete: bool | None = None

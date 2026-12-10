@@ -198,8 +198,7 @@ class ChatHistoryPage(BaseModel):
 class ToolCall(BaseModel):
     """消息工具调用记录（工具卡片的还原数据源）。
 
-    `result` 为结构化 JSON object（chat swagger 2.0.0 已从 string 修正，
-    与 2026-11-21 联调实测一致）——generate_file：`file_token` 一等字段
+    `result` 通常为结构化对象，兼容历史文本结果。generate_file：`file_token` 一等字段
     （另有 file_name/file_format/mime_type/size_bytes/row_count），失败时
     `{note: ...}` 无 file_token；search 类工具为引用列表对象。
     """
@@ -210,7 +209,7 @@ class ToolCall(BaseModel):
     tool_name: str | None = None
     status: str | None = None
     args: dict[str, Any] | None = None
-    result: dict[str, Any] | None = None
+    result: dict[str, Any] | str | None = None
     error_msg: str | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
