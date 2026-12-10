@@ -1,0 +1,897 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "emoo 对话能力 OpenAPI",
+    "version": "2.2.0",
+    "description": "AI 对话接口：创建对话、查询对话列表、发送消息、会话管理（历史/改名/删除）、停止生成、消息反馈、工具调用详情、审批卡操作、生成文件下载。\n\n- `POST /chat`：创建对话（可指定标题）\n- `GET /chat`：分页查询对话列表\n- `POST /chat/messages`：发送消息，支持 `stream=true` 走 SSE 流式响应或一次性返回\n- `POST /chat/agent-messages`：Agent 主动推送消息（服务间调用）\n- `GET /chat/{chat_id}/messages`：会话历史消息（二维分组）\n- `PUT /chat/{chat_id}` / `DELETE /chat/{chat_id}` / `POST /chat/batch-delete`：会话改名/删除/批量删除\n- `POST /chat/generation/stop`：停止生成\n- `POST /chat/{chat_id}/messages/{message_id}/feedback`：消息点赞/点踩\n- `GET /chat/messages/{message_id}/tool-calls`：工具调用详情\n- `POST /chat/approvals/{approval_id}/decide` / `revise`：审批卡决策/修订\n- `GET /chat/generated-files/download`：生成文件下载\n\nSSE 事件类型：`status` / `message_id` / `token` / `done` / `error`。",
+    "contact": { "name": "emoo", "url": "https://open.emooai.com" }
+  },
+  "servers": [
+    { "url": "http://localhost:8000/open-api/v1", "description": "本地开发" },
+    { "url": "https://app.emooai.com/open-api/v1", "description": "SaaS 生产" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": { "type": "http", "scheme": "bearer", "description": "Access Token 或 API Key（emoo_ 开头），格式：Bearer <token>" }
+    },
+    "schemas": {
+      "ChatInfo": {
+        "type": "object",
+        "description": "对话信息",
+        "properties": {
+          "id": { "type": "integer", "description": "对话 ID" },
+          "title": { "type": "string", "nullable": true, "description": "对话标题" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        },
+        "required": ["id"]
+      },
+      "ChatListResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "total": { "type": "integer" },
+              "page_size": { "type": "integer" },
+              "current_page": { "type": "integer" },
+              "total_pages": { "type": "integer" },
+              "results": { "type": "array", "items": { "$ref": "#/components/schemas/ChatInfo" } }
+            },
+            "required": ["total", "page_size", "current_page", "total_pages", "results"]
+          }
+        }
+      },
+      "CreateChatRequest": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "nullable": true, "description": "对话标题（可选；口径同改名：非空、≤200 字，空字符串/超限返回 HTTP 400（body.code=400 validation_error）；缺省/传 null 生成默认标题）" }
+        }
+      },
+      "CreateChatResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": { "chat_id": { "type": "integer" } },
+            "required": ["chat_id"]
+          }
+        }
+      },
+      "AddChatMessageRequest": {
+        "type": "object",
+        "properties": {
+          "chat_id": { "type": "integer", "nullable": true, "description": "对话 ID；不传则创建新对话" },
+          "query": { "type": "string", "description": "用户问题（必填，不能为空）" },
+          "file_list": {
+            "type": "array",
+            "nullable": true,
+            "maxItems": 10,
+            "items": { "type": "string" },
+            "description": "关联文件 file_key 列表，最多 10 个"
+          },
+          "ws_agent_key": { "type": "string", "nullable": true, "description": "Agent 标识" },
+          "stream": { "type": "boolean", "nullable": true, "description": "是否流式返回（默认 false）" }
+        },
+        "required": ["query"]
+      },
+      "ChatMessageResponse": {
+        "type": "object",
+        "description": "非流式响应（stream=false 或不传）",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "chat_id": { "type": "integer" },
+              "complete_response": { "type": "string", "description": "AI 完整回答（已替换文档引用为标题）" },
+              "message_id": { "type": "integer", "description": "本次消息 ID" }
+            },
+            "required": ["chat_id", "complete_response", "message_id"]
+          }
+        }
+      },
+      "AddAgentMessageRequest": {
+        "type": "object",
+        "properties": {
+          "chat_id": { "type": "integer", "description": "目标会话 ID（必填，必须是 OAuth Client workspace 内的 agent 会话）" },
+          "content": { "type": "string", "description": "Markdown 正文；有文件时可省略或为空。带 approval_request 时不能传（卡即消息）" },
+          "files": {
+            "type": "array", "maxItems": 30,
+            "description": "引用已上传并确认的本工作区文件；无效、私有或跨区引用均返回 4041（data.file_keys），不保存消息。",
+            "items": { "type": "object", "required": ["file_key"], "properties": {
+              "file_key": { "type": "string", "minLength": 1 }, "file_name": { "type": "string", "description": "可选展示名，默认上传时的文件名" }
+            } }
+          },
+          "open_link": {
+            "oneOf": [
+              { "$ref": "#/components/schemas/OpenLinkSignal" },
+              { "type": "array", "items": { "$ref": "#/components/schemas/OpenLinkSignal" } }
+            ],
+            "description": "可选动作信号：消息刷新后触发打开链接预览（如审批执行后的结果页）；支持单对象或对象数组（多条按序打开成预览标签页），url 规则见审批协议文档 §8"
+          },
+          "approval_request": {
+            "type": "object",
+            "description": "可选审批卡事件体（单对象），字段与回合内 `approval_request` 事件完全一致（approval_id / title / summary / ttl_seconds / callback_member_id_format / fields / actions / supersedes …，见审批协议文档 §1）。落卡复用回合内逻辑：在目标会话里落 1 张卡 = 1 条 assistant 消息，不建待办；卡即消息，不能再带 content / files；必须同时显式传 ws_agent_key。浅校验不过或 approval_id 全局重复整条拒收 4015（data.reason=approval_request_invalid|approval_request_duplicate，invalid 附 data.detail），不产生任何副作用。提醒/重推同一张卡不要再带 approval_request（卡已在会话里，重复会 4015）。新对接一律填 `callback_member_id_format: open_id`（选人字段成员用 open_id；缺省为旧数字协议仅存量兼容）。选人字段（member / role / audience，含表格列）可选 `candidates` 候选范围：不写 = 不限；member / audience 为 {open_ids|ws_user_ids, ws_group_ids} 两键齐全，可选 = 指定成员 ∪ 指定角色当前成员（member 实时展开）/ 两键分池（audience 不展开）；role 为 ws_group id 数组。写了 candidates 则 value 预填也须在候选内（发卡时拒收 4015），用户决策时按当前候选集校验（4230 approval_field_values_invalid）。详见协议文档 §1.3.2",
+            "example": { "approval_id": "appr_9f3k2x8q", "title": "创建采购单", "summary": "共 3 项明细", "ttl_seconds": 3600, "fields": [] }
+          },
+          "ws_agent_key": { "type": "string", "maxLength": 100, "description": "带 approval_request 时必填：执行方 agent 的 ws_agent_key，必须与会话最近一条 agent 消息的归属一致（卡确认后的回调对象不能靠推断），不一致返回 4015（data.reason=ws_agent_key_mismatch）" }
+        },
+        "required": ["chat_id"],
+        "anyOf": [
+          { "required": ["content"], "properties": { "content": { "type": "string", "pattern": "\\S" } } },
+          { "required": ["files"], "properties": { "files": { "type": "array", "minItems": 1 } } },
+          { "required": ["approval_request"], "properties": { "approval_request": { "type": "object" } } }
+        ]
+      },
+      "OpenLinkSignal": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string", "description": "让用户端自动打开预览的链接；仅接受 http(s):// 或 / 开头，非法返回 code 4015 invalid_params（HTTP 仍 200，业务错误惯例）；瞬态信号不落库，错过不重放，务必同时写进 content 兜底" }
+        },
+        "required": ["url"]
+      },
+      "AgentMessageResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "chat_id": { "type": "integer", "description": "会话 ID" },
+              "chat_message_id": { "type": "integer", "description": "落库后的消息 ID（带审批卡时为卡消息）" },
+              "approval_id": { "type": "string", "description": "带了 approval_request 时返回：落库的审批卡单据号" }
+            },
+            "required": ["chat_id", "chat_message_id"]
+          }
+        }
+      },
+      "RefFileInfo": {
+        "type": "object",
+        "description": "消息引用文件",
+        "properties": {
+          "file_key": { "type": "string" },
+          "file_name": { "type": "string" },
+          "url": { "type": "string", "description": "临时下载地址（带过期）" },
+          "file_size": { "type": "integer", "nullable": true },
+          "mime_type": { "type": "string", "nullable": true }
+        }
+      },
+      "AgentBrief": {
+        "type": "object",
+        "description": "消息所用智能体",
+        "properties": {
+          "ws_agent_key": { "type": "string" },
+          "title": { "type": "string" },
+          "avatar_url": { "type": "string" },
+          "type": { "type": "string" },
+          "is_custom": { "type": "boolean" }
+        }
+      },
+      "ChatMessage": {
+        "type": "object",
+        "description": "消息",
+        "properties": {
+          "id": { "type": "integer" },
+          "chat_id": { "type": "integer" },
+          "role": { "type": "string", "enum": ["user", "assistant"], "description": "消息角色" },
+          "content": { "type": "string", "description": "消息正文（markdown）" },
+          "parent_message_id": { "type": "integer", "nullable": true, "description": "仅「重新生成」的回答有值，指向被重新生成的那个回答版本；其余为 null" },
+          "ref_file_keys": { "type": "array", "items": { "type": "string" }, "nullable": true },
+          "ref_files": { "type": "array", "items": { "$ref": "#/components/schemas/RefFileInfo" }, "nullable": true },
+          "feedback": { "type": "string", "enum": ["like", "dislike"], "nullable": true },
+          "ws_agent": { "$ref": "#/components/schemas/AgentBrief" },
+          "has_search_tool_call": { "type": "boolean", "nullable": true, "description": "是否包含搜索工具调用" },
+          "input_tokens": { "type": "integer", "nullable": true, "description": "token 用量（仅 assistant）" },
+          "output_tokens": { "type": "integer", "nullable": true },
+          "total_tokens": { "type": "integer", "nullable": true },
+          "cache_read_tokens": { "type": "integer", "nullable": true },
+          "cache_creation_tokens": { "type": "integer", "nullable": true },
+          "reasoning_tokens": { "type": "integer", "nullable": true },
+          "approval": { "allOf": [{ "$ref": "#/components/schemas/ApprovalState" }], "nullable": true, "description": "审批卡状态（结构同 ApprovalState，仅卡片消息有；含 executor_type）" },
+          "agent_task_status": { "type": "string", "enum": ["pending", "running", "success", "failed", "cancelled"], "nullable": true, "description": "最新任务状态；无任务的历史消息为 null" },
+          "ext_info": { "type": "object", "nullable": true, "description": "扩展信息。交付文件的助手消息带 files 数组，元素为 {file_key, file_name, file_size, mime_type}（不含签名 URL）。审批卡消息带 approval = 卡片快照（fields 字段定义含 candidates 候选范围、顶层 roster 成员名册；成员 id 按发卡声明的 callback_member_id_format 收发，open_id 卡为 open_ids）。" },
+          "results": { "type": "array", "nullable": true, "description": "回答下方的结果卡（仅助手消息，没有结果为 null）。type=file 为生成的文件、改出的 Word/Excel 版本或图片压缩包：{tool_call_id, file_name, file_format, size_bytes, row_count, file_token, delivery_id?, artifact_revision?, version_no?, changes?, image_keys?}；file_token 是下载凭据（GET /chat/generated-files/download 的 token），不是直链；image_keys 仅图片压缩包有（包内图片的文件标识）。type=chart 为用户明确要求图表时的统计数据：{tool_call_id, chart_type, metric_type, metric_field, group_by_field, group_by_interval, chart_title, chart_subtitle, chart_colors, buckets, total_docs, truncated, display_meta, query_scope, query_args}；query_args 是模型传的入参（去掉标题 / 副标题 / 颜色），前端据此判断「同一张图重发」。", "items": { "type": "object" } },
+          "created_at": { "type": "string", "format": "date-time", "nullable": true }
+        }
+      },
+      "ChatHistoryResponse": {
+        "type": "object",
+        "description": "会话历史消息（分页；results 内为二维数组：每组 = [用户消息, ...该消息的回答（含重新生成）]）",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "total": { "type": "integer", "description": "消息组总数" },
+              "page_size": { "type": "integer" },
+              "current_page": { "type": "integer" },
+              "total_pages": { "type": "integer" },
+              "results": { "type": "array", "items": { "type": "array", "items": { "$ref": "#/components/schemas/ChatMessage" } } }
+            },
+            "required": ["total", "page_size", "current_page", "total_pages", "results"]
+          }
+        }
+      },
+      "UpdateChatRequest": {
+        "type": "object",
+        "properties": { "title": { "type": "string", "description": "新标题（必填，非空，≤200 字）" } },
+        "required": ["title"]
+      },
+      "BatchDeleteChatsRequest": {
+        "type": "object",
+        "properties": {
+          "chat_ids": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 1 },
+            "maxItems": 100,
+            "description": "会话 ID 列表（非空；任一 id 非本人会话则整体拒绝）"
+          }
+        },
+        "required": ["chat_ids"]
+      },
+      "StopGenerationRequest": {
+        "type": "object",
+        "properties": { "message_id": { "type": "integer", "minimum": 1, "description": "正在生成的 assistant 消息 id" } },
+        "required": ["message_id"]
+      },
+      "FeedbackRequest": {
+        "type": "object",
+        "properties": {
+          "feedback": { "type": "string", "enum": ["like", "dislike"], "nullable": true, "description": "null/不传 = 取消反馈" }
+        }
+      },
+      "ToolCall": {
+        "type": "object",
+        "description": "工具调用记录",
+        "properties": {
+          "id": { "type": "integer" },
+          "chat_message_id": { "type": "integer" },
+          "tool_call_id": { "type": "string" },
+          "tool_name": { "type": "string", "description": "工具名（如 search_data / generate_file）" },
+          "status": { "type": "string" },
+          "args": { "type": "object", "nullable": true, "description": "调用参数" },
+          "result": { "type": "object", "nullable": true, "description": "结构化结果（JSON 对象，按工具而异）。generate_file：{file_token, file_name, file_format, mime_type, size_bytes, row_count}，file_token 为一等字段直接取用（用于 GET /chat/generated-file/download 下载）；失败时为 {note: '错误说明'}（无 file_token）。search 类工具：引用列表对象。" },
+          "error_msg": { "type": "string", "nullable": true },
+          "started_at": { "type": "string", "format": "date-time", "nullable": true },
+          "completed_at": { "type": "string", "format": "date-time", "nullable": true }
+        }
+      },
+      "ToolCallsResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/ToolCall" } }
+        }
+      },
+      "DecideApprovalRequest": {
+        "type": "object",
+        "properties": {
+          "action_key": { "type": "string", "description": "动作 key（来自卡片快照，如 approve / reject / 具体按钮 key）" },
+          "field_values": { "type": "object", "nullable": true, "description": "表单字段终值。声明 callback_member_id_format=open_id 的 Agent 卡和平台内部卡的 member 字段使用 open_id 数组，audience 使用 {open_ids, ws_group_ids}，同类型表格列沿用该规则。未声明或声明 ws_user_id 的 Agent 卡沿用旧数字格式。读取会话历史、提交决策及响应使用同一格式。" }
+        },
+        "required": ["action_key"]
+      },
+      "ApprovalState": {
+        "type": "object",
+        "description": "审批卡状态",
+        "properties": {
+          "approval_id": { "type": "string" },
+          "status": { "type": "string", "enum": ["pending", "approved", "rejected", "expired", "superseded"] },
+          "delivery_status": { "type": "string", "enum": ["none", "delivering", "delivered", "failed"] },
+          "executor_type": { "type": "string", "nullable": true, "enum": ["webhook", "internal"], "description": "执行方：webhook=协议 v1 卡（外部 agent），internal=内部工具意图卡" },
+          "execution_status": { "type": "string", "enum": ["none", "queued", "running", "succeeded", "failed"], "description": "内部写卡执行进度" },
+          "action": { "type": "string", "nullable": true },
+          "action_key": { "type": "string", "nullable": true },
+          "decided_at": { "type": "string", "format": "date-time", "nullable": true },
+          "expires_at": { "type": "string", "format": "date-time" },
+          "field_values": { "type": "object", "nullable": true },
+          "execution": { "type": "object", "nullable": true, "description": "同步执行结果（仅 decide 响应携带）" }
+        }
+      },
+      "DecideApprovalResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/ApprovalState" }
+        }
+      },
+      "ReviseApprovalRequest": {
+        "type": "object",
+        "properties": {
+          "updates": {
+            "type": "array",
+            "description": "整表修订项：[{record_key, changes}]",
+            "items": {
+              "type": "object",
+              "properties": {
+                "record_key": { "type": "string" },
+                "changes": { "type": "object", "description": "字段名 → 新值" }
+              },
+              "required": ["record_key", "changes"]
+            },
+            "maxItems": 100
+          }
+        },
+        "required": ["updates"]
+      },
+      "ReviseApprovalResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "accepted": { "type": "boolean" },
+              "skipped": { "type": "string", "nullable": true },
+              "approval_id": { "type": "string", "nullable": true }
+            }
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "业务错误响应（HTTP 状态 200，错误码在 body.code）",
+        "properties": {
+          "code": { "type": "integer", "description": "业务错误码" },
+          "message": { "type": "string" },
+          "data": { "type": "object", "nullable": true }
+        }
+      },
+      "ValidationErrorResponse": {
+        "type": "object",
+        "description": "DRF 字段校验失败响应（HTTP 400，body.code=400 validation_error）",
+        "properties": {
+          "code": { "type": "integer", "example": 400 },
+          "message": { "type": "string", "example": "validation_error" },
+          "data": { "type": "object", "nullable": true }
+        }
+      },
+      "UnauthorizedResponse": {
+        "type": "object",
+        "description": "认证失败（4084）",
+        "properties": {
+          "code": { "type": "integer", "example": 4084 },
+          "message": { "type": "string", "example": "invalid_open_api_user_id" },
+          "data": { "type": "object", "nullable": true }
+        }
+      }
+    }
+  },
+  "security": [{ "BearerAuth": [] }],
+  "tags": [
+    { "name": "对话能力", "description": "AI 对话创建、查询、消息发送" }
+  ],
+  "paths": {
+    "/chat": {
+      "get": {
+        "tags": ["对话能力"],
+        "summary": "获取对话列表",
+        "description": "分页返回当前用户的对话列表。",
+        "operationId": "listChats",
+        "parameters": [
+          { "name": "current_page", "in": "query", "required": false, "schema": { "type": "integer", "default": 1 }, "description": "页码，默认 1" },
+          { "name": "page_size", "in": "query", "required": false, "schema": { "type": "integer", "default": 50 }, "description": "每页数量，默认 50" }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ChatListResponse" },
+                "example": {
+                  "code": 200, "message": "success",
+                  "data": {
+                    "total": 20, "page_size": 50, "current_page": 1, "total_pages": 1,
+                    "results": [{ "id": 123, "title": "对话标题", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z" }]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：\n- current_page / page_size 传非整数",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["对话能力"],
+        "summary": "创建对话",
+        "description": "创建一个新对话，返回 chat_id。",
+        "operationId": "createChat",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateChatRequest" },
+              "example": { "title": "新对话" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CreateChatResponse" },
+                "example": { "code": 200, "message": "success", "data": { "chat_id": 123 } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败。可能场景：\n- title 为空字符串/超 200 字",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/chat/messages": {
+      "post": {        "tags": ["对话能力"],
+        "summary": "发送对话消息",
+        "description": "发送用户问题，返回 AI 回答。支持两种返回模式：\n\n- `stream=false`（默认）：HTTP 一次性返回 `{chat_id, complete_response, message_id}`\n- `stream=true`：返回 SSE 流，事件类型 `status` / `message_id` / `token` / `done` / `error`\n\n- `chat_id` 不传则自动创建新对话。\n- `file_list` 最多 10 个 file_key。\n- `ws_agent_key` 不存在或不属于当前 OAuth Client 工作区 → 4092 invalid_open_api_ws_agent_key。",
+        "operationId": "addChatMessage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AddChatMessageRequest" },
+              "example": {
+                "chat_id": 123, "query": "请帮我总结这份文档",
+                "file_list": ["fk_xxx"], "ws_agent_key": "agent_xxx", "stream": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误（HTTP 仍 200）。stream=true 时为 SSE 流。可能错误码：\n- 4044 chat_message_query_required（query 缺失或为空字符串）\n- 4084 invalid_open_api_user_id\n- 4092 invalid_open_api_ws_agent_key（ws_agent_key 不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ChatMessageResponse" },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 200, "message": "success",
+                      "data": { "chat_id": 123, "complete_response": "AI 回答内容", "message_id": 456 }
+                    }
+                  },
+                  "query_required": {
+                    "description": "4044 query 为空",
+                    "value": { "code": 4044, "message": "chat_message_query_required", "data": null }
+                  }
+                }
+              },
+              "text/event-stream": {
+                "schema": { "type": "string" },
+                "description": "SSE 流式响应，事件类型 status / message_id / token / done / error"
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：\n- file_list 超过 10 个\n- chat_id / stream 传非预期类型（如 chat_id 传字符串）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/chat/agent-messages": {
+      "post": {
+        "tags": ["对话能力"],
+        "summary": "Agent 主动推送消息",
+        "description": "Agent 主动消息的服务间调用，向同 workspace 的 agent 会话追加 assistant 消息（审批执行结果、长任务进度、主动通知），也可携带 `approval_request` 在会话里落一张审批卡（回合外出卡，字段与落卡逻辑同回合内协议）。与 `POST /chat/messages`（用户侧发消息）语义不同、不共用。\n\n- 无需 Emoo-User-Id：消息归属取会话最近一条带 agent 归属的消息\n- 正文、文件、审批卡三者至少一项：允许只发 files（可选 open_link 动作信号，见审批协议文档 §8）；带 approval_request 时卡即消息（不能再带 content / files），且必须显式传 ws_agent_key 并与会话归属一致\n- 范围限制：会话必须归属当前 OAuth Client 的 workspace，且最近的 agent 必须属于该 workspace 并处于启用状态",
+        "operationId": "addAgentMessage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AddAgentMessageRequest" },
+              "example": { "chat_id": 12345, "files": [{ "file_key": "fk_zip", "file_name": "打款凭证.zip" }] }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误（HTTP 仍 200）。可能错误码：\n- 4041 file_not_found（文件不存在、非工作区文件或工作区不匹配；data.file_keys 列出无效引用）\n- 4045 chat_not_found（会话不存在、不属于 OAuth Client workspace，或不是可用的 agent 会话；data.reason=chat_not_agent_chat）\n- 4015 invalid_params（open_link.url 非法：非 http(s):// 或 / 开头，或 // 与含 \\ 的相对路径；审批卡相关 data.reason：approval_request_invalid（浅校验不过，附 data.detail）/ approval_request_duplicate（approval_id 全局重复）/ approval_request_conflict（卡与 content 或 files 并存）/ ws_agent_key_required / ws_agent_key_mismatch）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AgentMessageResponse" },
+                "examples": {
+                  "success": {
+                    "value": { "code": 200, "message": "success", "data": { "chat_id": 12345, "chat_message_id": 678 } }
+                  },
+                  "approval_card": {
+                    "description": "带了 approval_request：会话里落了一张审批卡，返回 approval_id",
+                    "value": { "code": 200, "message": "success", "data": { "chat_id": 12345, "chat_message_id": 679, "approval_id": "appr_9f3k2x8q" } }
+                  },
+                  "chat_not_found": {
+                    "description": "4045 会话不存在或不是当前 workspace 内可用的 agent 会话",
+                    "value": { "code": 4045, "message": "chat_not_found", "data": { "reason": "chat_not_agent_chat" } }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：\n- content 缺失或空白且 files 为空；files 超过 30 个或结构无效\n- chat_id 传非预期类型（如字符串）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/chat/{chat_id}/messages": {
+      "parameters": [
+        { "name": "chat_id", "in": "path", "required": true, "schema": { "type": "integer" }, "description": "会话 ID" },
+        { "name": "current_page", "in": "query", "required": false, "schema": { "type": "integer", "default": 1 }, "description": "页码，默认 1" },
+        { "name": "page_size", "in": "query", "required": false, "schema": { "type": "integer", "default": 50 }, "description": "每页数量（按「组」计数），默认 50" }
+      ],
+      "get": {
+        "tags": ["对话能力"],
+        "summary": "获取会话历史消息",
+        "description": "会话历史消息，按 parent 关系折叠为二维数组：每组 = `[一条顶层消息, ...对它重新生成的版本]`。一轮问答是相邻的两组（`[用户消息]` 与 `[回答, ...重新生成的回答]`），不带提问的主动推送消息自成一组；重新生成的版本归在原回答那一组，即使它产生得更晚。仅会话所有者可读。\n分页按「组」计数，组间时间正序（page 1 = 最早一组）；打开长会话时按 `total_pages` 取最后一页，向前翻页取更早消息。\n回答消息（role=assistant）带 `results`：回答下方的结果卡（生成的文件、改出的 Word/Excel 版本、统计图表、图片压缩包），由平台整理好直接可用，不需要再查工具调用详情；没有结果为 null。",
+        "operationId": "getChatMessages",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4045 chat_not_found（会话不存在或非本人会话）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ChatHistoryResponse" },
+                "example": {
+                  "code": 200, "message": "success",
+                  "data": {
+                    "total": 1, "page_size": 50, "current_page": 1, "total_pages": 1,
+                    "results": [
+                      [
+                        { "id": 1, "chat_id": 123, "role": "user", "content": "帮我查一下上季度销量", "created_at": "2026-01-01T00:00:00Z" },
+                        { "id": 2, "chat_id": 123, "role": "assistant", "content": "上季度销量为...", "parent_message_id": 1, "feedback": null, "created_at": "2026-01-01T00:00:05Z" }
+                      ]
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/chat/{chat_id}": {
+      "parameters": [
+        { "name": "chat_id", "in": "path", "required": true, "schema": { "type": "integer" }, "description": "会话 ID" }
+      ],
+      "put": {
+        "tags": ["对话能力"],
+        "summary": "修改会话标题",
+        "operationId": "updateChat",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateChatRequest" },
+              "example": { "title": "新标题" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4045 chat_not_found\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": { "code": 200, "message": "success", "data": { "id": 123, "title": "新标题", "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z", "is_generating": false } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败。可能场景：\n- title 缺失/为空/超 200 字",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["对话能力"],
+        "summary": "删除会话",
+        "description": "删除本人会话及其全部消息。",
+        "operationId": "deleteChat",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4045 chat_not_found（会话不存在或非本人会话）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": { "code": 200, "message": "success", "data": true }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/chat/batch-delete": {
+      "post": {
+        "tags": ["对话能力"],
+        "summary": "批量删除会话",
+        "description": "批量删除本人会话；任一 id 非本人会话则整体拒绝（原子）。返回实际删除的 id 列表（去重后）。",
+        "operationId": "batchDeleteChats",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/BatchDeleteChatsRequest" },
+              "example": { "chat_ids": [123, 124] }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4045 chat_not_found（任一 id 非本人会话）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": { "code": 200, "message": "success", "data": [123, 124] }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败。可能场景：\n- chat_ids 为空/超 100 个/含非整数",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/chat/generation/stop": {
+      "post": {
+        "tags": ["对话能力"],
+        "summary": "停止生成",
+        "description": "流式回答过程中取消生成；按 message_id 反查任务取消。幂等：任务不存在/已终态不报错，返回 true。",
+        "operationId": "stopGeneration",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/StopGenerationRequest" },
+              "example": { "message_id": 456 }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": { "code": 200, "message": "success", "data": true }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败。可能场景：\n- message_id 缺失/非正整数",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/chat/{chat_id}/messages/{message_id}/feedback": {
+      "parameters": [
+        { "name": "chat_id", "in": "path", "required": true, "schema": { "type": "integer" } },
+        { "name": "message_id", "in": "path", "required": true, "schema": { "type": "integer" } }
+      ],
+      "post": {
+        "tags": ["对话能力"],
+        "summary": "消息反馈（点赞/点踩）",
+        "description": "对 assistant 消息点赞/点踩/取消。返回消息 id。",
+        "operationId": "feedbackMessage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/FeedbackRequest" },
+              "example": { "feedback": "like" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4048 chat_message_not_found（消息不存在/非该会话/非本人/非 assistant 消息）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": { "code": 200, "message": "success", "data": 456 }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败。可能场景：\n- feedback 传非 like/dislike 值",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/chat/messages/{message_id}/tool-calls": {
+      "parameters": [
+        { "name": "message_id", "in": "path", "required": true, "schema": { "type": "integer" } }
+      ],
+      "get": {
+        "tags": ["对话能力"],
+        "summary": "消息工具调用详情",
+        "description": "还原历史消息里执行过程的工具卡片（搜索、写库等）。回答下方的结果卡（生成的文件、改出的版本、图表、图片压缩包）直接读会话历史消息的 `results`；generate_file 类工具的下载 token 仍在 result 内。",
+        "operationId": "getMessageToolCalls",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4048 chat_message_not_found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ToolCallsResponse" },
+                "example": {
+                  "code": 200, "message": "success",
+                  "data": [
+                    { "id": 1, "chat_message_id": 456, "tool_call_id": "tc_1", "tool_name": "search_data", "status": "success", "args": { "keyword": "销量" }, "result": "...", "error_msg": null }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/chat/approvals/{approval_id}/decide": {
+      "parameters": [
+        { "name": "approval_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "审批卡 ID（来自消息 approval.approval_id）" }
+      ],
+      "post": {
+        "tags": ["对话能力"],
+        "summary": "审批卡决策",
+        "description": "智能体对话中审批卡（写库确认/计划卡/群发确认等）的决策点。按钮可见性只是 UX，本接口是强制点：越权、过期、已决策一律拒绝。决策后同步执行内部写卡并返回执行进度。",
+        "operationId": "decideApproval",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/DecideApprovalRequest" },
+              "example": { "action_key": "approve", "field_values": { "due_date": "2026-12-01" } }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4231 approval_not_found（卡片不存在或非本人审批，不区分原因）\n- 4228 approval_already_decided（卡片已决策，data 携带当前 status/action）\n- 4229 approval_expired（卡片已过期）\n- 4230 approval_field_values_invalid（表单字段值非法，data.reason 说明）\n- 4015 invalid_params（action_key 缺失或不在卡片动作快照中）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DecideApprovalResponse" },
+                "example": {
+                  "code": 200, "message": "success",
+                  "data": { "approval_id": "appr_1", "status": "approved", "delivery_status": "delivered", "execution_status": "succeeded", "action_key": "approve", "decided_at": "2026-01-01T00:00:00Z", "expires_at": "2026-01-02T00:00:00Z" }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败。可能场景：\n- action_key 缺失/为空",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/chat/approvals/{approval_id}/revise": {
+      "parameters": [
+        { "name": "approval_id", "in": "path", "required": true, "schema": { "type": "string" } }
+      ],
+      "post": {
+        "tags": ["对话能力"],
+        "summary": "审批卡修订",
+        "description": "整表修改卡「抽屉编辑保存」：卡面/基线服务端现算，客户端只传 record_key + changes；旧卡作废（superseded）、重发一张新修改卡。",
+        "operationId": "reviseApproval",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ReviseApprovalRequest" },
+              "example": { "updates": [{ "record_key": "rec_1", "changes": { "数量": 120 } }] }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4231 approval_not_found（卡片不存在或非本人审批，不区分原因）\n- 4228 approval_already_decided（卡片已决策）\n- 4229 approval_expired（卡片已过期）\n- 4015 invalid_params（卡片不支持抽屉修订 / updates 结构非法 / 目标表格不存在，data.reason 说明）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ReviseApprovalResponse" },
+                "example": { "code": 200, "message": "success", "data": { "accepted": true, "skipped": null, "approval_id": "appr_2" } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败。可能场景：\n- updates 为空/超 100 项/缺 record_key",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/chat/generated-files/download": {
+      "get": {
+        "tags": ["对话能力"],
+        "summary": "生成文件下载",
+        "description": "下载 generate_file 工具生成的文件。token 来自会话历史消息的 `results`（type=file 的 `file_token`），也可从工具调用详情（/chat/messages/{message_id}/tool-calls 的 result）取。文件服务端暂存 24h；过期或非本人一律 404，不区分原因。edit_office_file（按原格式修改附件）的产物也用这个接口下载，token 以 ver- 开头：暂存过期后按原件和修改记录重新生成，原件和会话还在就能下载；非本人仍是 404。",
+        "operationId": "downloadGeneratedFile",
+        "parameters": [
+          { "name": "token", "in": "query", "required": true, "schema": { "type": "string" }, "description": "生成文件的下载 token" }
+        ],
+        "responses": {
+          "200": {
+            "description": "文件流（Content-Disposition 带文件名，RFC 5987 支持中文名；非 JSON 响应包）",
+            "content": {
+              "application/octet-stream": { "schema": { "type": "string", "format": "binary" } }
+            }
+          },
+          "404": {
+            "description": "HTTP 404：token 过期、文件不存在或非本人（不区分原因）"
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    }
+  }
+}

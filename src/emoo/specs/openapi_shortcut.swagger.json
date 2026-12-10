@@ -1,0 +1,287 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "emoo 个人快捷方式 OpenAPI",
+    "version": "1.0.0",
+    "description": "管理调用者本人的工作区个人主页快捷方式。\n\n**私人数据**：所有接口仅操作当前认证用户（access_token 或 API Key 绑定用户）本人的快捷方式，不可指定其他用户。不需要也不接受任何 user 标识入参。\n\n**与前端个人主页完全等价**：上限 10 个、排序规则全部一致。",
+    "contact": { "name": "emoo", "url": "https://open.emooai.com" }
+  },
+  "servers": [
+    { "url": "http://localhost:8000/open-api/v1", "description": "本地开发" },
+    { "url": "https://app.emooai.com/open-api/v1", "description": "SaaS 生产" }
+  ],
+  "security": [{ "BearerAuth": [] }],
+  "tags": [
+    { "name": "个人快捷方式", "description": "个人主页快捷方式的增删改查、列表、排序" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": { "type": "http", "scheme": "bearer", "description": "Access Token 或 API Key（emoo_ 开头），格式：Bearer <token>" }
+    },
+    "parameters": {
+      "ShortcutId": {
+        "name": "shortcut_id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "integer", "minimum": 1 },
+        "description": "快捷方式 id"
+      }
+    },
+    "schemas": {
+      "Shortcut": {
+        "type": "object",
+        "description": "快捷方式对象",
+        "properties": {
+          "id": { "type": "integer", "description": "快捷方式 id" },
+          "title": { "type": "string", "description": "标题" },
+          "url": { "type": "string", "description": "跳转链接（仅约束长度，不校验 URL 格式，兼容自定义协议）" },
+          "order": { "type": "integer", "description": "排序值，按 order 升序" },
+          "icon_url": { "type": "string", "description": "手动配置的图标 URL，未设置为空串" },
+          "auto_icon_url": { "type": "string", "description": "后端抓取缓存的站点图标 URL（异步抓取，未就绪为空串）" }
+        }
+      },
+      "CreateShortcutRequest": {
+        "type": "object",
+        "required": ["title", "url"],
+        "properties": {
+          "title": { "type": "string", "maxLength": 200, "description": "标题" },
+          "url": { "type": "string", "maxLength": 500, "description": "跳转链接" },
+          "icon_url": { "type": "string", "maxLength": 500, "description": "手动图标 URL，可选；非空时必须以 http:// 或 https:// 开头（不区分大小写）" }
+        }
+      },
+      "UpdateShortcutRequest": {
+        "type": "object",
+        "description": "整体覆盖更新，title 和 url 都必填。icon_url 三态：不传=保持不变，空串=清除，非空=设置。",
+        "required": ["title", "url"],
+        "properties": {
+          "title": { "type": "string", "maxLength": 200, "description": "标题" },
+          "url": { "type": "string", "maxLength": 500, "description": "跳转链接" },
+          "icon_url": { "type": "string", "maxLength": 500, "description": "手动图标 URL，可选；非空时必须以 http:// 或 https:// 开头（不区分大小写）" }
+        }
+      },
+      "UpdateShortcutOrderRequest": {
+        "type": "object",
+        "required": ["shortcut_ids"],
+        "description": "重排快捷方式。必须传入当前用户在该工作区下的**全部 shortcut_id**，按新顺序排列；少传 / 多传 / 重复都会被拒绝（4015）。用户没有快捷方式时可传空数组。",
+        "properties": {
+          "shortcut_ids": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 1 },
+            "description": "按新顺序排列的全部 shortcut_id；无快捷方式时可为空数组"
+          }
+        }
+      },
+      "ShortcutResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/Shortcut" }
+        }
+      },
+      "ShortcutListResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/Shortcut" } }
+        }
+      },
+      "DeleteShortcutResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": { "shortcut_id": { "type": "integer" } }
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "业务错误响应（HTTP 状态 200，错误码在 body.code）",
+        "properties": {
+          "code": { "type": "integer" },
+          "message": { "type": "string" },
+          "data": { "type": "object", "nullable": true }
+        }
+      },
+      "UnauthorizedResponse": {
+        "type": "object",
+        "description": "认证失败（4084）",
+        "properties": {
+          "code": { "type": "integer", "example": 4084 },
+          "message": { "type": "string", "example": "invalid_open_api_user_id" },
+          "data": { "type": "object", "nullable": true }
+        }
+      },
+      "ValidationErrorResponse": {
+        "type": "object",
+        "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）",
+        "properties": {
+          "code": { "type": "integer", "example": 400 },
+          "message": { "type": "string", "example": "validation_error" },
+          "data": { "type": "object", "nullable": true }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/shortcut": {
+      "post": {
+        "tags": ["个人快捷方式"],
+        "summary": "创建快捷方式",
+        "description": "创建一条快捷方式，追加到列表末尾。每个用户上限 10 个（超过返 4113）。",
+        "operationId": "createShortcut",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateShortcutRequest" },
+              "examples": {
+                "基础": { "value": { "title": "Apifox 调试", "url": "http://open.emooai.com" } },
+                "自定义协议链接": { "value": { "title": "飞书", "url": "feishu://docs/home" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误（HTTP 仍 200）。可能错误码：\n- 4006 workspace_not_found\n- 4113 data_limit_exceeded（已达 10 个上限，data.limit=10）\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ShortcutResponse" },
+                "example": {
+                  "code": 200,
+                  "message": "success",
+                  "data": { "id": 11, "title": "Apifox 调试", "url": "http://open.emooai.com", "order": 3 }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：title/url 缺失、title 超过 200 字符、url 超过 500 字符。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      },
+      "get": {
+        "tags": ["个人快捷方式"],
+        "summary": "快捷方式列表",
+        "description": "获取当前用户的全部快捷方式，按 order,id 升序。不分页（上限 10 个）。",
+        "operationId": "listShortcuts",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ShortcutListResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/shortcut/{shortcut_id}": {
+      "parameters": [{ "$ref": "#/components/parameters/ShortcutId" }],
+      "put": {
+        "tags": ["个人快捷方式"],
+        "summary": "更新快捷方式",
+        "description": "整体覆盖更新标题和链接（两个字段都必填）。排序值不受影响。",
+        "operationId": "updateShortcut",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateShortcutRequest" },
+              "example": { "title": "OpenAPI 文档", "url": "https://open.emooai.com" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（shortcut_id 不存在或不属于当前用户）\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ShortcutResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：title/url 缺失或超长。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["个人快捷方式"],
+        "summary": "删除快捷方式",
+        "description": "删除指定快捷方式。",
+        "operationId": "deleteShortcut",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4012 data_not_found（shortcut_id 不存在或不属于当前用户）\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DeleteShortcutResponse" },
+                "example": { "code": 200, "message": "success", "data": { "shortcut_id": 11 } }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      }
+    },
+    "/shortcut/order": {
+      "post": {
+        "tags": ["个人快捷方式"],
+        "summary": "重排快捷方式",
+        "description": "重排快捷方式顺序。必须传入当前用户在该工作区下的全部 shortcut_id，按新顺序排列。少传 / 多传 / 重复都会被拒绝。",
+        "operationId": "updateShortcutOrder",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateShortcutOrderRequest" },
+              "example": { "shortcut_ids": [3, 1, 2] }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）返回重排后的全部快捷方式列表；或业务错误。可能错误码：\n- 4006 workspace_not_found\n- 4015 invalid_params（data.reason=shortcut_ids_must_include_all / duplicate_shortcut_ids，含 missing_ids / extra_ids）\n- 4084 invalid_open_api_user_id（缺 Emoo-User-Id 或用户不存在）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ShortcutListResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：shortcut_ids 缺失 / 含非正整数。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    }
+  }
+}

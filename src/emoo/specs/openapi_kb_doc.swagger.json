@@ -1,0 +1,494 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "emoo 知识库文件 OpenAPI",
+    "version": "1.0.0",
+    "description": "知识库文件的**生命周期**接口：建档、删除、权限读写。\n\n## 前置：先拿到 file_key\n\n本模块的「建档」入参 `file_key` 来自[文件管理](openapi_kb_file.swagger.json)的客户端直传流程：\n\n```\n1. POST /data/files/upload-credentials   拿 file_key + upload 指令\n2. 按 upload.method 直传文件到对象存储\n3. POST /data/files/confirm              通知 emoo 上传完成\n4. POST /data/kb-file                    用 file_key 建 KB 文件文档（本模块）\n```\n\n## 门禁\n\n- 建档 / 删除：认证 + 工作区成员\n- 权限读写：workspace 超管（4042 permission_denied）\n\n## 权限受众三态\n\n`visible` / `deletable` 各是一个受众对象：\n\n| type | 含义 |\n| ---- | ---- |\n| `all` | workspace 全员 |\n| `none` | 不授权（仅超管与文件创建者仍可访问） |\n| `specified` | 指定用户/组（`user_open_ids` 与 `group_ids` 至少一个非空） |\n\n对外用 `user_open_ids` 标识成员（后端自动换算为内部用户），`group_ids` 直接传 ws_group id。",
+    "contact": { "name": "emoo", "url": "https://open.emooai.com" }
+  },
+  "servers": [
+    { "url": "http://localhost:8000/open-api/v1", "description": "本地开发" },
+    { "url": "https://app.emooai.com/open-api/v1", "description": "SaaS 生产" }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": { "type": "http", "scheme": "bearer", "description": "Access Token 或 API Key（emoo_ 开头），格式：Bearer <token>" }
+    },
+    "schemas": {
+      "KbFileExtra": {
+        "type": "object",
+        "description": "文件元信息（白名单字段）",
+        "properties": {
+          "file_name": { "type": "string", "description": "原始文件名（含扩展名）" },
+          "file_size": { "type": "integer", "description": "文件字节数" },
+          "mime_type": { "type": "string", "description": "MIME 类型，未传时为空串" }
+        }
+      },
+      "KbFileDoc": {
+        "type": "object",
+        "description": "知识库文件文档",
+        "properties": {
+          "id": { "type": "integer" },
+          "doc_key": { "type": "string", "description": "文档唯一 key，删除 / 权限接口的定位标识" },
+          "ws_app_id": { "type": "integer" },
+          "title": { "type": "string", "description": "展示名（默认 = file_name，可改）" },
+          "summary": { "type": "string", "nullable": true },
+          "file_key": { "type": "string", "description": "源文件的 file_key（upload-credentials → confirm 拿到）" },
+          "extra": { "allOf": [{ "$ref": "#/components/schemas/KbFileExtra" }], "nullable": true },
+          "scope": { "type": "string" },
+          "folder_id": { "type": "integer", "nullable": true, "description": "所属 folder id，null = 根目录" },
+          "folder_order": { "type": "integer" },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" },
+          "deleted_at": { "type": "string", "format": "date-time", "nullable": true }
+        },
+        "required": ["id", "doc_key", "ws_app_id", "title", "file_key", "scope", "folder_id", "created_at"]
+      },
+      "KbFileCreateRequest": {
+        "type": "object",
+        "description": "建档入参",
+        "properties": {
+          "file_key": { "type": "string", "maxLength": 255, "description": "确认上传后拿到的 file_key；必须是已确认上传的文件，否则 4041 file_not_found" },
+          "file_name": { "type": "string", "maxLength": 500, "description": "原始文件名（含扩展名）。支持格式：pdf/docx/doc/pptx/ppt/xlsx/xls/csv/txt/md/markdown/html/htm/json/xml/jpg/jpeg/png/gif/bmp/dwg/dxf/dwf/mp4/mov/webm/m4v/mp3/m4a/wav/aac/ogg/flac/zip/rar/7z" },
+          "file_size": { "type": "integer", "minimum": 0, "maximum": 524288000, "description": "已登记文件的字节数。知识库建档最多 500MB（含图片）；开放 API 通用上传凭证单文件仍限 100MB。" },
+          "mime_type": { "type": "string", "description": "可选，默认空串" },
+          "folder_id": { "type": "integer", "minimum": 1, "nullable": true, "description": "可选，归属 folder；必须属于当前应用，否则 4012 data_not_found。null / 不传 = 根目录" },
+          "title": { "type": "string", "maxLength": 500, "description": "可选展示名，默认 = file_name" }
+        },
+        "required": ["file_key", "file_name", "file_size"]
+      },
+      "KbFileCreateResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/KbFileDoc" }
+        }
+      },
+      "KbFileBatchItem": {
+        "type": "object",
+        "description": "批量建档单项",
+        "properties": {
+          "file_key": { "type": "string", "maxLength": 255, "description": "确认上传后拿到的 file_key；必须是已确认上传的文件，否则该项进 failed（4041 file_not_found）" },
+          "file_name": { "type": "string", "maxLength": 500, "description": "原始文件名（含扩展名）。支持格式：pdf/docx/doc/pptx/ppt/xlsx/xls/csv/txt/md/markdown/html/htm/json/xml/jpg/jpeg/png/gif/bmp/dwg/dxf/dwf/mp4/mov/webm/m4v/mp3/m4a/wav/aac/ogg/flac/zip/rar/7z" },
+          "file_size": { "type": "integer", "minimum": 0, "maximum": 524288000, "description": "已登记文件的字节数。知识库建档最多 500MB（含图片）；开放 API 通用上传凭证单文件仍限 100MB。" },
+          "mime_type": { "type": "string", "description": "可选，默认空串" },
+          "folder_path": { "type": "string", "maxLength": 4096, "description": "可选，相对目标 folder 的子目录链，'/' 分隔，逐段自动创建（每段 ≤200 字符，不允许 . / .. 与控制字符）；空串 / 不传 = 直接落在目标 folder 下" }
+        },
+        "required": ["file_key", "file_name", "file_size"]
+      },
+      "KbFileBatchCreateRequest": {
+        "type": "object",
+        "description": "批量建档入参",
+        "properties": {
+          "folder_id": { "type": "integer", "minimum": 1, "nullable": true, "description": "可选，目标 folder；必须属于当前应用，否则 4012 data_not_found。null / 不传 = 根目录" },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": { "$ref": "#/components/schemas/KbFileBatchItem" },
+            "description": "文件列表，单批最多 500 个"
+          }
+        },
+        "required": ["items"]
+      },
+      "KbFileBatchCreateResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": {
+              "total": { "type": "integer", "description": "提交总数" },
+              "created": { "type": "integer", "description": "成功建档数" },
+              "skipped": {
+                "type": "array",
+                "description": "幂等跳过的项：同目录已有「同名 + 同大小」的文件。只回 index 不回显文件名",
+                "items": {
+                  "type": "object",
+                  "properties": { "index": { "type": "integer", "description": "items 中的下标" } },
+                  "required": ["index"]
+                }
+              },
+              "failed": {
+                "type": "array",
+                "description": "单项失败明细（savepoint 隔离，不影响其余项）。可能 code：4015 invalid_params（扩展名不在白名单）、4035 file_too_large、4041 file_not_found、4207 base_folder_depth_exceeded（目录层级超过 10）、4206 base_folder_name_exists（并发建同名目录冲突兜底）",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "index": { "type": "integer", "description": "items 中的下标" },
+                    "code": { "type": "integer", "example": 4041 },
+                    "message": { "type": "string", "example": "file_not_found" }
+                  },
+                  "required": ["index", "code", "message"]
+                }
+              },
+              "created_folders": {
+                "type": "array",
+                "description": "本批新建的 folder（父→子拓扑序）；已存在的复用不列",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "integer" },
+                    "parent_id": { "type": "integer", "nullable": true },
+                    "name": { "type": "string" }
+                  },
+                  "required": ["id", "parent_id", "name"]
+                }
+              }
+            },
+            "required": ["total", "created", "skipped", "failed", "created_folders"]
+          }
+        }
+      },
+      "KbFileDeleteRequest": {
+        "type": "object",
+        "properties": {
+          "doc_key": { "type": "string", "maxLength": 255, "description": "待删除文件文档的 doc_key" }
+        },
+        "required": ["doc_key"]
+      },
+      "KbFileDeleteResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "properties": { "deleted": { "type": "boolean", "example": true } },
+            "required": ["deleted"]
+          }
+        }
+      },
+      "DocPermissionAudience": {
+        "type": "object",
+        "description": "权限受众三态：all=全员；none=不授权（仅超管与创建者仍可访问）；specified=指定用户/组。",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["all", "none", "specified", "inherit"],
+            "description": "all=workspace 全员；none=不授权；specified=指定用户/组"
+          },
+          "user_open_ids": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "指定成员的 open_id 列表，仅 type=specified 使用；写权限时若含工作区内不存在的 open_id，整体返 4210 base_open_id_invalid"
+          },
+          "group_ids": {
+            "type": "array",
+            "items": { "type": "integer" },
+            "description": "指定用户组的 ws_group id 列表，仅 type=specified 使用；type=specified 时与 user_open_ids 至少一个非空"
+          }
+        },
+        "required": ["type"]
+      },
+      "DocPermissionSetting": {
+        "type": "object",
+        "description": "权限配置：可见 / 可删除。上传文件型文档只读。",
+        "properties": {
+          "visible": { "$ref": "#/components/schemas/DocPermissionAudience" },
+          "deletable": { "$ref": "#/components/schemas/DocPermissionAudience" }
+        },
+        "required": ["visible", "deletable"]
+      },
+      "KbFilePermissionResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/DocPermissionSetting" }
+        }
+      },
+      "EmptyDataResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "type": "object", "nullable": true, "description": "空对象 {}" }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "业务错误响应（HTTP 状态 200，错误码在 body.code）",
+        "properties": {
+          "code": { "type": "integer" },
+          "message": { "type": "string" },
+          "data": { "type": "object", "nullable": true }
+        }
+      },
+      "UnauthorizedResponse": {
+        "type": "object",
+        "description": "认证失败（4084）",
+        "properties": {
+          "code": { "type": "integer", "example": 4084 },
+          "message": { "type": "string", "example": "invalid_open_api_user_id" },
+          "data": { "type": "object", "nullable": true }
+        }
+      },
+      "ValidationErrorResponse": {
+        "type": "object",
+        "description": "DRF 字段校验失败响应（HTTP 400，body.code=400 validation_error）。",
+        "properties": {
+          "code": { "type": "integer", "example": 400 },
+          "message": { "type": "string", "example": "validation_error" },
+          "data": { "type": "object", "nullable": true }
+        }
+      }
+    }
+  },
+  "security": [{ "BearerAuth": [] }],
+  "tags": [{ "name": "知识库/上传文件", "description": "知识库文件的建档 / 删除 / 权限（生命周期）" }],
+  "paths": {
+    "/data/kb-file": {
+      "post": {
+        "tags": ["知识库/上传文件"],
+        "summary": "登记已上传的文件",
+        "description": "把一个**已上传**的文件登记为知识库文件，可选归属到某个 folder。",
+        "operationId": "createKbFile",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/KbFileCreateRequest" },
+              "example": {
+                "file_key": "fk_xxx1", "file_name": "report.pdf", "file_size": 102400,
+                "mime_type": "application/pdf", "folder_id": 5
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4012 data_not_found（folder_id 不属于当前应用）\n- 4015 invalid_params（扩展名不在白名单 / 参数缺失或格式不合法）\n- 4035 file_too_large（单文件超过知识库建档上限 500MB）\n- 4041 file_not_found（file_key 未确认上传 / 文件不存在）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/KbFileCreateResponse" },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 200, "message": "success",
+                      "data": {
+                        "id": 101, "doc_key": "dk_xxx", "ws_app_id": 7, "title": "report.pdf",
+                        "summary": null, "file_key": "fk_xxx1",
+                        "extra": { "file_name": "report.pdf", "file_size": 102400, "mime_type": "application/pdf" },
+                        "scope": "enterprise", "folder_id": 5, "folder_order": 1,
+                        "created_at": "2026-08-11T10:00:00Z", "updated_at": "2026-08-11T10:00:00Z", "deleted_at": null
+                      }
+                    }
+                  },
+                  "bad_extension": {
+                    "description": "4015 扩展名不在白名单",
+                    "value": { "code": 4015, "message": "invalid_params", "data": { "ext": "exe" } }
+                  },
+                  "file_not_found": {
+                    "description": "4041 file_key 未确认上传",
+                    "value": { "code": 4041, "message": "file_not_found", "data": null }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：file_key / file_name / file_size 缺失、file_name 超 500 字符、file_size 为负。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      },
+      "delete": {
+        "tags": ["知识库/上传文件"],
+        "summary": "删除知识库文件",
+        "description": "软删除",
+        "operationId": "deleteKbFile",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/KbFileDeleteRequest" },
+              "example": { "doc_key": "dk_xxx" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4012 data_not_found（doc_key 不存在或不属于当前应用）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/KbFileDeleteResponse" },
+                "examples": {
+                  "success": { "value": { "code": 200, "message": "success", "data": { "deleted": true } } },
+                  "not_found": {
+                    "description": "4012 doc_key 不存在",
+                    "value": { "code": 4012, "message": "data_not_found", "data": { "doc_key": "dk_xxx" } }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：doc_key 缺失。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/data/kb-file/batch": {
+      "post": {
+        "tags": ["知识库/上传文件"],
+        "summary": "批量登记已上传的文件（文件夹导入）",
+        "description": "把一批**已上传**的文件登记为知识库文件，按各 item 的 `folder_path` 在目标 folder 下逐段自动建目录。\n\n- 单项语义错误（扩展名 / 大小 / file_key / 目录深度）只计入 `failed` 明细，不影响其余项\n- 同目录「同名 + 同大小」的已有文件幂等跳过（`skipped`），重复导入同一文件夹可安全重试\n- 展示名固定 = file_name（批量面不支持单独指定 title）",
+        "operationId": "createKbFileBatch",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/KbFileBatchCreateRequest" },
+              "example": {
+                "folder_id": 5,
+                "items": [
+                  { "file_key": "fk_b1", "file_name": "2025年报.pdf", "file_size": 204800, "mime_type": "application/pdf", "folder_path": "财报/2025" },
+                  { "file_key": "fk_b2", "file_name": "纪要.docx", "file_size": 10240 }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200，部分失败也返 200、看 data.failed）或业务错误。可能错误码：\n- 4012 data_not_found（folder_id 不属于当前应用）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/KbFileBatchCreateResponse" },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 200, "message": "success",
+                      "data": {
+                        "total": 2, "created": 2, "skipped": [], "failed": [],
+                        "created_folders": [
+                          { "id": 31, "parent_id": 5, "name": "财报" },
+                          { "id": 32, "parent_id": 31, "name": "2025" }
+                        ]
+                      }
+                    }
+                  },
+                  "partial": {
+                    "description": "部分失败 / 幂等跳过",
+                    "value": {
+                      "code": 200, "message": "success",
+                      "data": {
+                        "total": 2, "created": 0,
+                        "skipped": [{ "index": 0 }],
+                        "failed": [{ "index": 1, "code": 4041, "message": "file_not_found" }],
+                        "created_folders": []
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：items 缺失 / 为空 / 超过 500 个、单项缺 file_key / file_name / file_size、folder_path 段超 200 字符或含 . / .. / 控制字符。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/data/kb-file/{doc_key}/permission": {
+      "parameters": [
+        { "name": "doc_key", "in": "path", "required": true, "schema": { "type": "string" }, "description": "文件文档的 doc_key" }
+      ],
+      "get": {
+        "tags": ["知识库/上传文件"],
+        "summary": "读取知识库文件权限",
+        "description": "读取这份文件的访问范围：谁可见 / 谁可删除。上传文件型文档只读。",
+        "operationId": "getKbFilePermission",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4042 permission_denied（非 workspace 超管）\n- 4084 invalid_open_api_user_id",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/KbFilePermissionResponse" },
+                "examples": {
+                  "success": {
+                    "value": {
+                      "code": 200, "message": "success",
+                      "data": {
+                        "visible": { "type": "specified", "user_open_ids": ["ou_x1", "ou_x2"], "group_ids": [3] },
+                        "deletable": { "type": "none", "user_open_ids": [], "group_ids": [] }
+                      }
+                    }
+                  },
+                  "permission_denied": {
+                    "description": "4042 非超管",
+                    "value": { "code": 4042, "message": "permission_denied", "data": null }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          }
+        }
+      },
+      "put": {
+        "tags": ["知识库/上传文件"],
+        "summary": "设置知识库文件权限",
+        "description": "整体覆盖设置这份文件的访问范围（可见 / 可删除）。",
+        "operationId": "setKbFilePermission",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/DocPermissionSetting" },
+              "example": {
+                "visible": { "type": "specified", "user_open_ids": ["ou_x1", "ou_x2"], "group_ids": [3] },
+                "deletable": { "type": "none" }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200，data 为空对象）或业务错误。可能错误码：\n- 4015 invalid_params（type=specified 但 user_open_ids 与 group_ids 均空）\n- 4042 permission_denied（非 workspace 超管）\n- 4084 invalid_open_api_user_id\n- 4210 base_open_id_invalid（user_open_ids 含无效 open_id）",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/EmptyDataResponse" },
+                "examples": {
+                  "success": { "value": { "code": 200, "message": "success", "data": {} } },
+                  "invalid_open_id": {
+                    "description": "4210 open_id 无效",
+                    "value": { "code": 4210, "message": "base_open_id_invalid", "data": { "invalid_open_ids": ["ou_bad"] } }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：缺 visible/deletable、type 非合法枚举、type=specified 但两个列表均空。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    }
+  }
+}
