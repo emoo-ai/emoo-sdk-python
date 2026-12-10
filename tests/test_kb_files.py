@@ -635,3 +635,36 @@ async def test_signed_storage_query_sent_but_not_logged(monkeypatch, caplog):
             response.raise_for_status()
     assert "private-signature" not in caplog.text
     assert "private-signature" not in str(error.value)
+
+
+async def test_parse_timeout_is_local_to_the_request():
+    client = _client()
+    try:
+        with respx.mock(base_url=BASE_URL) as router:
+            route = router.post("/open-api/v1/data/files/extract-content").respond(json=_envelope([]))
+            await client.kb_files.extract_content(["large"], timeout=300)
+            await client.kb_files.extract_content(["normal"])
+            first, second = [call.request for call in route.calls]
+            assert first.extensions["timeout"]["read"] == 300
+            assert second.extensions["timeout"]["read"] == 30
+            assert first.headers["Emoo-User-Id"] == DEFAULT_USER_ID
+            assert json.loads(first.content) == {"file_keys": ["large"]}
+    finally:
+        await client.close()
+
+
+async def test_reject_incomplete_upload_and_wrong_confirmation():
+    client = _client()
+    info = dict(file_name="report.pdf", file_size=123)
+    try:
+        with respx.mock(base_url=BASE_URL) as router:
+            router.post("/open-api/v1/data/files/upload-credentials").respond(json=_envelope([]))
+            with pytest.raises(EmooError, match="上传凭证"):
+                await client.kb_files.upload_credentials([info])
+            router.post("/open-api/v1/data/files/confirm").respond(
+                json=_envelope([dict(file_key="other", url=STORAGE_URL)])
+            )
+            with pytest.raises(EmooError, match="确认结果"):
+                await client.kb_files.confirm([dict(file_key="requested", **info)])
+    finally:
+        await client.close()

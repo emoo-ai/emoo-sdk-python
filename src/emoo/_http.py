@@ -112,7 +112,7 @@ class Session:
             return self.token
 
     async def send(self, method: str, path: str, user: str | None, *, stream: bool = False,
-                   params=None, json=None) -> httpx.Response:
+                   params=None, json=None, timeout: float | None = None) -> httpx.Response:
         if self.api_key and user is not None:
             raise ValueError("API Key 已绑定用户")
         if path == "/open-api/v1/chat/agent-messages" and (self.api_key or user):
@@ -123,14 +123,15 @@ class Session:
         }:
             raise ValueError("此接口需要用户身份，请使用 as_user(open_id)")
         headers = {"Emoo-User-Id": user} if user else {}
-        return await self._send(method, path, headers, stream=stream, params=params, json=json)
+        return await self._send(method, path, headers, stream=stream, params=params, json=json, timeout=timeout)
 
-    async def _send(self, method, path, headers, *, stream=False, params=None, json=None):
+    async def _send(self, method, path, headers, *, stream=False, params=None, json=None, timeout=None):
         if not path.startswith("/open-api/v1/") or any(part in (".", "..") for part in path.split("/")):
             raise ValueError("仅允许当前部署的 Open API 路径")
         token = await self.bearer()
         headers = {**headers, "Authorization": f"Bearer {token}"}
-        req = self.http.build_request(method, path, headers=headers, params=params, json=json)
+        options = {} if timeout is None else {"timeout": timeout}
+        req = self.http.build_request(method, path, headers=headers, params=params, json=json, **options)
         resp = await self.http.send(req, stream=stream)
         if resp.status_code == 401 and self.token == token:
             self.expires = 0
