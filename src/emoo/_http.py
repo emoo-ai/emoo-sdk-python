@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+import warnings
 from typing import Any
 
 import httpx
@@ -10,13 +11,18 @@ from .dev_gateway import DevGatewayAPI
 from ._base import EmooError, OAUTH_TOKEN_PATH, OAUTH_TOKEN_TTL_FALLBACK
 
 
-def deployment(url: str) -> str:
+def deployment(url: str, *, allow_http: bool = False) -> str:
     parsed = httpx.URL(url)
     if (not parsed.host or parsed.scheme not in {"https", "http"} or parsed.userinfo
             or parsed.query or parsed.fragment or parsed.path.rstrip("/").endswith("/open-api/v1")):
         raise ValueError("请填写 EMOO 部署根地址，不含凭证、查询参数或 /open-api/v1")
     if parsed.scheme == "http" and parsed.host not in {"localhost", "127.0.0.1", "::1"}:
-        raise ValueError("非本地部署请使用 HTTPS")
+        if not allow_http:
+            raise ValueError("非本地 SSO 请使用 HTTPS")
+        warnings.warn(
+            "EMOO Open API 配置了 HTTP，凭证和业务数据将明文传输。仅在可信隔离网络使用，公网请改用 HTTPS。",
+            RuntimeWarning, stacklevel=3,
+        )
     return str(parsed).rstrip("/")
 
 
@@ -62,7 +68,7 @@ class Session:
 
     def __init__(self, base_url: str, client_id: str | None, client_secret: str | None,
                  api_key: str | None, timeout: float):
-        self.base_url = deployment(base_url)
+        self.base_url = deployment(base_url, allow_http=True)
         if api_key is not None:
             if not api_key.startswith("emoo_"):
                 raise ValueError("请使用以 emoo_ 开头的固定用户 API Key")

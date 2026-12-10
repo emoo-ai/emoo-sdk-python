@@ -129,3 +129,12 @@ async def test_logout_separate_token_type(sso):
         for invalid in [signed(), signed(**data, nonce="x"), signed(**dict(data, events={}))]:
             with pytest.raises(SsoError):
                 await sso.verify_logout(invalid)
+
+
+@pytest.mark.parametrize("field", ["base_url", "authorize_base_url", "redirect_uri"])
+def test_sso_still_requires_tls_outside_loopback(field):
+    kwargs = dict(base_url="https://example.test", client_id="id", client_secret="secret",
+                  redirect_uri="https://app.test/callback")
+    kwargs[field] = "http://example.test"
+    with pytest.raises(ValueError, match="HTTPS"):
+        EmooSSO(**kwargs)

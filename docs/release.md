@@ -27,6 +27,14 @@ python scripts/assets.py
 - 标签与提交不符时停止。中断可重跑同一任务，草稿会补传文件，已发布的版本保持不变。旧提交补发不会主动设为最新。按标签选择部署版本。
 - 回退时安装上一个已验证的标签或 wheel，通过新 PR 修复。不要移动旧标签。使用 Release 附带的 sdist 或 wheel；GitHub 自动生成的源码快照没有 Git 历史，构建版本为开发占位值。
 
+## Template 自动升级
+
+正式发布后，Actions 重新下载 Release 的 wheel，核对标签、源码提交和 SHA256，将原包、校验值和 SOURCE 同步到私有 `sdk-dist` 分支。该分支只存已发布产物，独立于 main 的版本计数。不要手工改动。重跑使用原发布附件，旧提交不会回退分发版本。
+
+跨仓库步骤由 ChatGPT 的 GitHub 合并事件自动化「自动提交 Template SDK 升级 PR」执行，依赖维护账号保持两个私有仓库的 GitHub 连接和自动化有效。SDK 的 PR 合入 main 后，任务等待发布成功，核对 SOURCE、标签和包标识，向 emoo-project-template 的 main 提中文升级 PR。只替换 app/vendor 内的 wheel 与校验文件，保留人工合并。首次接入 PR 合并时也检查一次。客户 fork 仍按各自计划同步 Template。
+
+更换维护账号时需重新订阅 SDK 的 PR 合并事件。直接推送、手动补发和失败后重跑不会产生合并事件，需检查升级 PR，必要时手动运行该任务或按 Template README 更新。多版未合并时优先验收最新版本，关闭被替代的旧 PR。
+
 ## 上线验收
 
 1. 在空虚拟环境安装发布版本，运行 `python -m emoo --version` 和 `python -m emoo schema listRecords`。

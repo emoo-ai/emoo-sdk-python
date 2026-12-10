@@ -599,3 +599,39 @@ async def test_http_401_raises() -> None:
             )
         assert exc.value.status_code == 401
     await client.close()
+
+
+@pytest.mark.parametrize("method", ["PUT", "POST"])
+@pytest.mark.parametrize("reuse", [False, True])
+async def test_storage_timeouts_are_request_local(method, reuse):
+    from emoo.kb_files.client import upload_timeout
+
+    upload = UploadInstruction.model_validate(
+        _upload_instruction(method=method, url=f"{STORAGE_URL}/large")
+    )
+    expected = dict(connect=10.0, pool=10.0, read=120.0, write=300.0)
+    assert upload_timeout().as_dict() == expected
+    async with httpx.AsyncClient(timeout=5) as shared, respx.mock() as router:
+        route = router.request(method, upload.url).respond(200)
+        await upload_to_storage(b"data", upload, http_client=shared if reuse else None)
+        assert route.calls.last.request.extensions["timeout"] == expected
+        assert shared.timeout == httpx.Timeout(5)
+        assert not shared.is_closed
+
+
+async def test_signed_storage_query_sent_but_not_logged(monkeypatch, caplog):
+    import logging
+    from emoo.kb_files import storage_client
+
+    async def receive(self, request):
+        assert request.url.params["sig"] == "private-signature"
+        return httpx.Response(403)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", receive)
+    caplog.set_level(logging.INFO, logger="httpx")
+    async with storage_client() as client:
+        response = await client.get("https://storage.test/file?sig=private-signature")
+        with pytest.raises(httpx.HTTPStatusError) as error:
+            response.raise_for_status()
+    assert "private-signature" not in caplog.text
+    assert "private-signature" not in str(error.value)

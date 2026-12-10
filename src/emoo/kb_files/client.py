@@ -37,9 +37,27 @@ from .types import (
     UploadMethod,
 )
 
-__all__ = ["FilesAPI", "upload_to_storage"]
+__all__ = [
+    "FilesAPI", "upload_to_storage", "upload_timeout", "storage_client",
+    "UPLOAD_CONNECT_TIMEOUT", "UPLOAD_READ_TIMEOUT", "UPLOAD_WRITE_TIMEOUT",
+]
+
+UPLOAD_CONNECT_TIMEOUT = 10.0
+UPLOAD_READ_TIMEOUT = 120.0
+UPLOAD_WRITE_TIMEOUT = 300.0
 
 _MAX_BATCH = 20
+
+
+def storage_client(*, timeout: float = 30.0) -> httpx.AsyncClient:
+    """批量附件传输复用的客户端。发送后移除签名查询串，避免进入 HTTP 日志。"""
+    return new_client(timeout=timeout)
+
+
+def upload_timeout() -> httpx.Timeout:
+    """仅用于对象存储直传。写超时限制相邻数据块的等待时间。"""
+    return httpx.Timeout(connect=UPLOAD_CONNECT_TIMEOUT, pool=UPLOAD_CONNECT_TIMEOUT,
+                         read=UPLOAD_READ_TIMEOUT, write=UPLOAD_WRITE_TIMEOUT)
 
 
 class FilesAPI:
@@ -200,10 +218,10 @@ async def upload_to_storage(
     """
     headers = dict(upload.headers or {})
     owns_client = http_client is None
-    client = http_client or new_client()
+    client = http_client or storage_client()
     try:
         if upload.method == UploadMethod.PUT:
-            resp = await client.put(upload.url, content=data, headers=headers)
+            resp = await client.put(upload.url, content=data, headers=headers, timeout=upload_timeout())
         elif upload.method == UploadMethod.POST:
             file_field = upload.file_field or "file"
             resp = await client.post(
@@ -211,6 +229,7 @@ async def upload_to_storage(
                 data=dict(upload.form_fields or {}),
                 files={file_field: data},
                 headers=headers,
+                timeout=upload_timeout(),
             )
         else:
             raise ValueError(

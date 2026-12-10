@@ -81,7 +81,7 @@ async def test_key_and_subpath(monkeypatch):
         Emoo(BASE, api_key="emoo_fixed", user_id="other")
 
 
-@pytest.mark.parametrize("url", ["https://user:pass@host", "http://example.com",
+@pytest.mark.parametrize("url", ["https://user:pass@host", "ftp://example.com",
                                  BASE + "?token=bad", V1, "//other"])
 def test_invalid_deployment(url):
     with pytest.raises(ValueError):
@@ -298,3 +298,30 @@ async def test_shortcut_check_is_read_only(monkeypatch, capsys):
         assert len(router.calls) == 1
     output = capsys.readouterr().out
     assert "7" in output and "emoo_private" not in output
+
+
+async def test_explicit_http_warns_without_credentials_and_never_follows_redirect():
+    url = "http://192.0.2.1:8080/tenant"
+    with pytest.warns(RuntimeWarning, match="明文") as warnings:
+        api = Emoo(url, "cid", "private-secret")
+    assert "private-secret" not in str(warnings[0].message)
+    async with api, respx.mock() as router:
+        router.get(url + "/open-api/v1/auth/token").mock(return_value=ok(TOKEN))
+        router.get(url + "/open-api/v1/workspace").respond(
+            302, headers={"Location": "https://other.test/"}
+        )
+        with pytest.raises(EmooError):
+            await api.workspace.get()
+        assert len(router.calls) == 2
+
+
+async def test_http_api_key_from_env(monkeypatch):
+    monkeypatch.setenv("EMOO_BASE_URL", "http://internal.test")
+    monkeypatch.setenv("EMOO_API_KEY", "emoo_fixed")
+    for key in ("EMOO_CLIENT_ID", "EMOO_CLIENT_SECRET"):
+        monkeypatch.delenv(key, raising=False)
+    with pytest.warns(RuntimeWarning, match="明文"):
+        api = Emoo.from_env()
+    async with api, respx.mock() as router:
+        router.get("http://internal.test/open-api/v1/workspace").mock(return_value=ok(WORKSPACE))
+        assert (await api.workspace.get()).workspace_id == 7
