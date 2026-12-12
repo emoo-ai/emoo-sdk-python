@@ -1,4 +1,4 @@
 include docs/design.md docs/release.md docs/sso.md
 include examples/search.py
-include scripts/assets.py scripts/release.py
+include scripts/assets.py scripts/release.py scripts/prepare_pypi.py
 include tests/__init__.py tests/helpers.py tests/test_*.py

@@ -19,7 +19,7 @@ def candidate(tmp_path):
     assert len((folder / "SHA256SUMS").read_text().splitlines()) == 3
     return folder, {
         "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
-        "GITHUB_REPOSITORY": "emoo-ai/emoo-sdk", "GITHUB_SHA": "first",
+        "GITHUB_REPOSITORY": "emoo-ai/emoo-sdk-python", "GITHUB_SHA": "first",
         "RELEASE_TAG": "v0.1.2", "EXPECTED_VISIBILITY": "public",
     }
 

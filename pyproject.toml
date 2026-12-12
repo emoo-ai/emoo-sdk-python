@@ -13,8 +13,8 @@ license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_LICENSE.txt"]
 
 [project.urls]
-Repository = "https://github.com/emoo-ai/emoo-sdk"
-Releases = "https://github.com/emoo-ai/emoo-sdk/releases"
+Repository = "https://github.com/emoo-ai/emoo-sdk-python"
+Releases = "https://github.com/emoo-ai/emoo-sdk-python/releases"
 
 [project.optional-dependencies]
 sso = ["PyJWT[crypto]>=2.10.1,<3"]
