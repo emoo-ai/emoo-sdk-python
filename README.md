@@ -1,17 +1,17 @@
 # EMOO Python SDK
 
-在已有 Python 项目中接入企业搜索、知识库、Base、待办、对话和单点登录。支持 Python 3.11 及以上的异步服务和脚本。基础包直接依赖 httpx 和 Pydantic，SSO 按需安装。无需复制 Template、启动数据库或安装原 CLI。
+在已有 Python 项目中接入企业搜索、知识库、Base、待办、对话和单点登录。支持 Python 3.11 及以上的异步服务和脚本。基础包直接依赖 httpx 和 Pydantic，SSO 按需安装。无需启动数据库或安装 CLI。
 
 ## 第一次接入
 
-有仓库 SSH 读取权限时，在项目虚拟环境执行下面的命令。生产项目请把 `main` 换成已验收的 [Release 标签](https://github.com/emoo-ai/emoo-sdk/releases)。
+在项目虚拟环境中，从仓库安装当前开发版本并离线查看接口。生产项目请把 `main` 换成已验收的 [Release 标签](https://github.com/emoo-ai/emoo-sdk/releases)。
 
 ```bash
-python -m pip install "emoo-sdk @ git+ssh://git@github.com/emoo-ai/emoo-sdk.git@main"
+python -m pip install "emoo-sdk @ git+https://github.com/emoo-ai/emoo-sdk.git@main"
 python -m emoo schema getWorkspace
 ```
 
-没有仓库权限的交付环境可以直接安装团队提供的 wheel。需要单点登录时给包名或 wheel 路径加 `[sso]`。不要从公共索引安装同名包。离线部署还需要准备对应 Python 和操作系统的依赖包。
+也可以从 Release 下载 wheel，对照同版 `SHA256SUMS` 验证后安装。需要单点登录时给包名或 wheel 路径加 `[sso]`。本项目从 GitHub 分发，请勿直接从公共索引安装同名包。离线部署还需要准备对应 Python 和操作系统的依赖包。
 
 用部署环境或密钥管理服务注入变量。SDK 不读取项目的 .env，也不复用 CLI 的默认账号。
 
@@ -105,7 +105,11 @@ items = await user.call("listWorkItems", query={"page_size": 10})
 
 随包契约对应 101 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
 
-另有 5 个内部开发网关接口，仅供受信开发工具通过未绑定用户的 OAuth 客户端 `api.dev_gateway` 使用。支持能力探测、创建、读取、续期、撤销会话和带会话注册开发 Agent。浏览器授权及网关长连接仍由宿主处理。内部接口不进入公开操作目录。
+### 在 EMOO 中联调本地智能体
+
+本地智能体开发网关让开发者在 EMOO 对话中测试本机运行的 Agent。开发工具通过未绑定用户的 OAuth 客户端调用 `await api.dev_gateway.capabilities()` 探测目标部署是否支持网关 v1。固定用户 API Key 不支持此功能。
+
+网关单独提供能力探测、创建会话、读取会话、续期和撤销五个操作，不计入上述 101 个操作。注册本地智能体复用智能体创建接口。开发工具负责浏览器授权、保存会话凭据和维护 WebSocket 长连接。完整流程见 EMOO 帮助中心的「本地智能体开发指南」。
 
 ## 授权与异常
 
@@ -114,4 +118,8 @@ items = await user.call("listWorkItems", query={"page_size": 10})
 - EMOO 业务失败即使 HTTP 200 也抛 EmooError，含 code、status_code、data。批量请求需检查每项结果。限流可读取 data.retry_after。网络错误由 httpx 抛出。SDK 不自动重放写入。401 会让下一次调用重新取应用令牌。
 - 公网使用 HTTPS。Open API 尊重显式配置的 `http://` 地址，非回环 HTTP 会告警，凭证和业务数据将明文传输，仅适合可信隔离网络。不会自动降级 HTTP 或跟随重定向。非本地 SSO 仍要求 HTTPS。SDK 默认直连，不继承系统代理。现有 v1 换令牌通过 GET 查询参数传密钥，网关和追踪系统应屏蔽查询串。不要记录令牌、预签名链接和业务正文。
 
-原有 `emoo` 命令继续独立使用。本包只提供 `python -m emoo` 开发辅助命令。架构取舍见[设计复核](docs/design.md)，维护和发版见[维护指南](docs/release.md)。
+原有 `emoo` 命令继续独立使用。本包只提供 `python -m emoo` 开发辅助命令。详见[设计与使用边界](docs/design.md)及[贡献与发布](docs/release.md)。
+
+## 许可证
+
+SDK 采用 [MIT 许可证](LICENSE)。引入的第三方代码保留[原始许可声明](THIRD_PARTY_LICENSE.txt)。

@@ -1,8 +1,10 @@
-"""只发布已验证的 main 提交。失败后可以重跑，已发布资产不覆盖。"""
+"""手动发布当前 main 的指定版本，所有写操作之前核对发布目标。"""
 
 import json
 import os
 import subprocess
+import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -11,10 +13,18 @@ def gh(*args: str) -> str:
     return subprocess.check_output(["gh", *args], text=True).strip()
 
 
-def publish(folder: Path, sha: str) -> None:
-    wheel, = folder.glob("emoo_sdk-*-py3-none-any.whl")
-    version = wheel.name.split("-")[1]
+def publish(folder: Path, env: Mapping[str, str]) -> None:
+    if (env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or env.get("GITHUB_REF") != "refs/heads/main"
+            or env.get("GITHUB_REPOSITORY") != "emoo-ai/emoo-sdk"):
+        raise RuntimeError("仅允许在官方仓库从 main 手动发布")
+    sha = env["GITHUB_SHA"]
+    with (folder.parent / "pyproject.toml").open("rb") as config:
+        version = tomllib.load(config)["project"]["version"]
     tag = "v" + version
+    if env.get("RELEASE_TAG") != tag:
+        raise RuntimeError(f"标签必须与项目版本一致，当前应为 {tag}")
+    wheel = folder / f"emoo_sdk-{version}-py3-none-any.whl"
     assets = [wheel, folder / f"emoo_sdk-{version}.tar.gz",
               folder / "emoo-sdk-skill.zip", folder / "SHA256SUMS"]
     if not all(p.is_file() for p in assets):
@@ -23,6 +33,11 @@ def publish(folder: Path, sha: str) -> None:
         if package.testzip() is not None:
             raise RuntimeError("wheel 已损坏")
     base = "repos/{owner}/{repo}"
+    visibility = env.get("EXPECTED_VISIBILITY")
+    if visibility not in {"private", "public"} or gh("api", base, "--jq", ".visibility") != visibility:
+        raise RuntimeError("仓库可见性与发布选择不符")
+    if gh("api", f"{base}/commits/main", "--jq", ".sha") != sha:
+        raise RuntimeError("main 已更新，请重新核对待发布版本")
     refs = json.loads(gh("api", f"{base}/git/matching-refs/tags/{tag}"))
     existing = next((r for r in refs if r["ref"] == f"refs/tags/{tag}"), None)
     if existing:
@@ -50,6 +65,4 @@ def publish(folder: Path, sha: str) -> None:
 
 
 if __name__ == "__main__":
-    if os.environ["GITHUB_REF"] != "refs/heads/main":
-        raise SystemExit("只能发布 main")
-    publish(Path("dist"), os.environ["GITHUB_SHA"])
+    publish(Path("dist"), os.environ)
