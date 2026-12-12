@@ -4,13 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "emoo-sdk"
-dynamic = ["version"]
+version = "0.1.5"
 description = "EMOO Open API 与可选单点登录的异步 Python 客户端"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["httpx>=0.27,<0.29", "pydantic>=2.6,<3"]
-license-files = ["THIRD_PARTY_LICENSE.txt"]
-classifiers = ["Private :: Do Not Upload"]
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_LICENSE.txt"]
+
+[project.urls]
+Repository = "https://github.com/emoo-ai/emoo-sdk"
+Releases = "https://github.com/emoo-ai/emoo-sdk/releases"
 
 [project.optional-dependencies]
 sso = ["PyJWT[crypto]>=2.10.1,<3"]

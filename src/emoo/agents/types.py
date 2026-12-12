@@ -15,7 +15,7 @@ config**——所以 `Agent` 模型**没有 config 字段**。创建/更新后�
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 __all__ = [
     "WebhookConfig",
@@ -35,59 +35,58 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 
-class WebhookConfig(BaseModel):
+# 地址也可能携带签名。隐藏文本展示中的凭据，保留 model_dump 发送所需的原值。
+class WebhookConfig(BaseModel, hide_input_in_errors=True):
     """webhook 类型 config（agent_type=webhook）。
 
     `webhook_url` 必填。`auth_type` 决定凭证字段：bearer → bearer_token；
     custom_headers → custom_headers；none → 都不传。`response_mode=sse` 走 SSE
-    流式响应，emoo-agent-template 项目模板默认走的就是这条路径。
+    流式响应。
 
     `file_delivery_method` 决定附件怎么传给 webhook：`extract_in_emoo`（默认）
     把文件解析成文本塞进 ref_docs；`send_raw_url` 把原始文件预签名 URL 放进
     payload.attachments（24h 有效，无需认证）。
 
-    `approval_callback_url`：审批通道②回调地址（协议 v1）。agents swagger
-    v1.2.0 起正式文档化为 WebhookConfig 字段（emoo 内部与 webhook_url 同级
-    存于 auth_info）；声明了审批流的 agent 由 publish 自动写入。
+    `approval_callback_url`：审批回调地址（协议 v1）。
     """
 
-    webhook_url: str
+    webhook_url: str = Field(repr=False)
     auth_type: str | None = None
-    bearer_token: str | None = None
-    custom_headers: list[dict[str, str]] | None = None
+    bearer_token: str | None = Field(default=None, repr=False)
+    custom_headers: list[dict[str, str]] | None = Field(default=None, repr=False)
     response_mode: str | None = None
     timeout: int | None = None
     chat_history_enabled: str | None = None
     chat_history_count: int | None = None
     file_delivery_method: str | None = None
-    approval_callback_url: str | None = None
+    approval_callback_url: str | None = Field(default=None, repr=False)
 
 
-class DifyConfig(BaseModel):
+class DifyConfig(BaseModel, hide_input_in_errors=True):
     """dify 类型 config（agent_type=dify）。三个字段都必填。"""
 
-    base_url: str
-    api_key: str
+    base_url: str = Field(repr=False)
+    api_key: str = Field(repr=False)
     file_upload_method: str
 
 
-class CozeConfig(BaseModel):
+class CozeConfig(BaseModel, hide_input_in_errors=True):
     """coze 类型 config（agent_type=coze）。四个字段都必填。"""
 
-    base_url: str
-    access_token: str
+    base_url: str = Field(repr=False)
+    access_token: str = Field(repr=False)
     bot_id: str
     file_extract_method: str
 
 
-class TimusConfig(BaseModel):
+class TimusConfig(BaseModel, hide_input_in_errors=True):
     """timus 类型 config（agent_type=timus）。
 
     `agentCode` 是 emoo 后端 camelCase 字段名，按字面接不转 snake_case。
     """
 
-    base_url: str
-    access_token: str
+    base_url: str = Field(repr=False)
+    access_token: str = Field(repr=False)
     agentCode: str
 
 

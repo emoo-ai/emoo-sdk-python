@@ -3,7 +3,7 @@
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 __all__ = [
     "UploadMethod",
@@ -27,7 +27,7 @@ class UploadMethod(str, Enum):
     POST = "POST"
 
 
-class UploadInstruction(BaseModel):
+class UploadInstruction(BaseModel, hide_input_in_errors=True):
     """统一上传指令（调用方无需关心底层是 MinIO / OSS / S3 / 其他）。
 
     swagger 是 `oneOf(PUT 形态, POST 形态)`，但两者字段集相同、值不同：
@@ -38,9 +38,9 @@ class UploadInstruction(BaseModel):
     """
 
     method: UploadMethod
-    url: str
-    headers: dict[str, str]
-    form_fields: dict[str, str]
+    url: str = Field(repr=False)
+    headers: dict[str, str] = Field(repr=False)
+    form_fields: dict[str, str] = Field(repr=False)
     file_field: str | None
 
 
@@ -52,7 +52,7 @@ class FileUploadSpec(BaseModel):
     mime_type: str | None = None
 
 
-class UploadCredentialsResult(BaseModel):
+class UploadCredentialsResult(BaseModel, hide_input_in_errors=True):
     """单个文件的上传凭证结果（响应 item）。"""
 
     file_key: str
@@ -71,17 +71,17 @@ class FileConfirmSpec(BaseModel):
     mime_type: str | None = None
 
 
-class FileConfirmResult(BaseModel):
+class FileConfirmResult(BaseModel, hide_input_in_errors=True):
     """确认上传完成的结果（响应 item）。"""
 
     file_key: str
-    url: str
+    url: str = Field(repr=False)
 
 
-class DownloadUrlResult(BaseModel):
+class DownloadUrlResult(BaseModel, hide_input_in_errors=True):
     """下载链接响应。"""
 
-    url: str
+    url: str = Field(repr=False)
 
 
 class ExtractContentResult(BaseModel):
