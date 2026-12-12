@@ -4,14 +4,14 @@
 
 ## 第一次接入
 
-在项目虚拟环境中，从仓库安装当前开发版本并离线查看接口。生产项目请把 `main` 换成已验收的 [Release 标签](https://github.com/emoo-ai/emoo-sdk/releases)。
+需要 Python 3.11 或更高版本。请在项目虚拟环境中安装。对于已在 [PyPI](https://pypi.org/project/emoo-sdk/) 发布的版本，使用包名 `emoo-sdk`，在 Python 中导入 `emoo`。
 
 ```bash
-python -m pip install "emoo-sdk @ git+https://github.com/emoo-ai/emoo-sdk.git@main"
+python -m pip install emoo-sdk
 python -m emoo schema getWorkspace
 ```
 
-也可以从 Release 下载 wheel，对照同版 `SHA256SUMS` 验证后安装。需要单点登录时给包名或 wheel 路径加 `[sso]`。本项目从 GitHub 分发，请勿直接从公共索引安装同名包。离线部署还需要准备对应 Python 和操作系统的依赖包。
+需要单点登录时运行 `python -m pip install "emoo-sdk[sso]"`。生产项目建议固定已验收的版本。如果目标版本还未同步到 PyPI，或需要离线安装，请从 [GitHub Releases](https://github.com/emoo-ai/emoo-sdk-python/releases) 下载 wheel，对照同版 `SHA256SUMS` 验证后安装。离线部署还需要准备对应 Python 和操作系统的依赖包。
 
 用部署环境或密钥管理服务注入变量。SDK 不读取项目的 .env，也不复用 CLI 的默认账号。
 
@@ -20,7 +20,7 @@ python -m emoo schema getWorkspace
 | 所有项目 | EMOO_BASE_URL，例如 https://app.emooai.com 或私有化部署根地址 |
 | 固定身份脚本 | EMOO_API_KEY，绑定权限适合该任务的用户 |
 | 可信后台服务 | EMOO_CLIENT_ID 和 EMOO_CLIENT_SECRET，与 API Key 二选一 |
-| 员工登录 | 另配独立 SSO 应用，见[登录指南](docs/sso.md) |
+| 员工登录 | 另配独立 SSO 应用，见[登录指南](https://github.com/emoo-ai/emoo-sdk-python/blob/main/docs/sso.md) |
 
 运行 `python -m emoo check` 验证连接。它只读取工作区并输出 ID 和 SDK 版本。下面的首个脚本使用固定用户 API Key，只打印搜索结果数量。
 
@@ -118,8 +118,8 @@ items = await user.call("listWorkItems", query={"page_size": 10})
 - EMOO 业务失败即使 HTTP 200 也抛 EmooError，含 code、status_code、data。批量请求需检查每项结果。限流可读取 data.retry_after。网络错误由 httpx 抛出。SDK 不自动重放写入。401 会让下一次调用重新取应用令牌。
 - 公网使用 HTTPS。Open API 尊重显式配置的 `http://` 地址，非回环 HTTP 会告警，凭证和业务数据将明文传输，仅适合可信隔离网络。不会自动降级 HTTP 或跟随重定向。非本地 SSO 仍要求 HTTPS。SDK 默认直连，不继承系统代理。现有 v1 换令牌通过 GET 查询参数传密钥，网关和追踪系统应屏蔽查询串。不要记录令牌、预签名链接和业务正文。
 
-原有 `emoo` 命令继续独立使用。本包只提供 `python -m emoo` 开发辅助命令。详见[设计与使用边界](docs/design.md)及[贡献与发布](docs/release.md)。
+原有 `emoo` 命令继续独立使用。本包只提供 `python -m emoo` 开发辅助命令。详见[设计与使用边界](https://github.com/emoo-ai/emoo-sdk-python/blob/main/docs/design.md)及[贡献与发布](https://github.com/emoo-ai/emoo-sdk-python/blob/main/docs/release.md)。
 
 ## 许可证
 
-SDK 采用 [MIT 许可证](LICENSE)。引入的第三方代码保留[原始许可声明](THIRD_PARTY_LICENSE.txt)。
+SDK 采用 [MIT 许可证](https://github.com/emoo-ai/emoo-sdk-python/blob/main/LICENSE)。引入的第三方代码保留[原始许可声明](https://github.com/emoo-ai/emoo-sdk-python/blob/main/THIRD_PARTY_LICENSE.txt)。

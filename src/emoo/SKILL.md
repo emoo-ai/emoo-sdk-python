@@ -5,7 +5,7 @@ description: 在现有 Python 项目接入 EMOO，包括企业搜索、知识库
 
 # 在现有项目接入 EMOO
 
-使用项目解释器。先运行 `python -m emoo --version`。缺包时使用 [官方 Release](https://github.com/emoo-ai/emoo-sdk/releases) 的 wheel 或项目指定的仓库版本，避免从公共索引安装同名包。已有 `emoo` 命令属于独立 CLI。
+使用项目解释器。先运行 `python -m emoo --version`。缺包时按项目指定的版本从 [官方 Release](https://github.com/emoo-ai/emoo-sdk-python/releases) 或已核实的 [PyPI 项目](https://pypi.org/project/emoo-sdk/) 安装。已有 `emoo` 命令属于独立 CLI。
 
 ## 先确定身份
 

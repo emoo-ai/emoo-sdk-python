@@ -27,4 +27,10 @@ python scripts/assets.py
 4. 手动运行会重新构建和测试。发布前核对目标仓库、分支、当前提交、可见性和版本。已有标签必须指向同一提交。失败后，若 main 未变化，可重跑以补齐草稿。已发布版本不会被覆盖。
 5. 核对 GitHub Release 中的 wheel、源码包、技能包和 `SHA256SUMS`。出现问题时回退到上一个已验证版本，通过新 PR 发布修复版，保留原标签。
 
-工作流只向 GitHub Releases 发布，不上传到 PyPI。只有发布任务需要仓库内容写权限。
+## 发布到 PyPI
+
+GitHub Release 和 PyPI 分两次手动发布。先检查正式 Release，确认 main 仍指向该标签的提交。不要将账号密码或长期 API 令牌写入仓库。
+
+1. 第一次发布时，在 [PyPI 发布设置](https://pypi.org/manage/account/publishing/) 添加 GitHub 待发布项目。项目名为 `emoo-sdk`，所有者为 `emoo-ai`，仓库为 `emoo-sdk-python`，工作流文件名为 `pypi.yml`，环境为 `pypi`。已有项目应在该项目的 Publishing 页面管理授权。
+2. 在公开仓库的 Actions → Publish to PyPI → Run workflow 选择 main，输入同一正式版本标签。准备任务只读下载原始 wheel 和源码包，并核对标签、GitHub 附件摘要和 SHA256SUMS。已在 PyPI 发布且摘要相同的文件会跳过，同名文件摘要冲突时停止。
+3. 只有独立的上传任务可以申请短期发布凭据。发布后核对 PyPI 两个文件的摘要，并在空虚拟环境安装指定版本，执行 `python -m emoo --version` 和离线契约查询。

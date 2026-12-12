@@ -16,7 +16,7 @@ def gh(*args: str) -> str:
 def publish(folder: Path, env: Mapping[str, str]) -> None:
     if (env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
             or env.get("GITHUB_REF") != "refs/heads/main"
-            or env.get("GITHUB_REPOSITORY") != "emoo-ai/emoo-sdk"):
+            or env.get("GITHUB_REPOSITORY") != "emoo-ai/emoo-sdk-python"):
         raise RuntimeError("仅允许在官方仓库从 main 手动发布")
     sha = env["GITHUB_SHA"]
     with (folder.parent / "pyproject.toml").open("rb") as config:
