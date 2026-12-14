@@ -54,10 +54,7 @@ _MESSAGE_BATCH_PATH = f"{_MESSAGE_PATH}/batch"
 _MAX_DELETE_BATCH = 50
 _MAX_TITLE = 200  # emoo AgentMessageInfo.title 上限；空白串 emoo 同样拒收
 
-# 朴素 due_at 按 UTC 解释，序列化为 +08:00 墙面时间。
-# 注意：朴素的 datetime(y, m, d) 会变成当天 08:00+08:00，而服务端在不传
-# due_has_time 时按「0 点整 = 只有日期」推断 —— 想表达「整日截止」要么带
-# +08:00 时区，要么显式传 due_has_time=False。
+# 朴素 due_at 按 UTC 解释，序列化为 +08:00 墙面时间
 _CN_TZ = timezone(timedelta(hours=8))
 
 
@@ -71,10 +68,10 @@ def _apply_common(
     *,
     thread_key: str | None,
     due_at: datetime | None,
+    due_has_time: bool | None,
     fn: str,
-    due_has_time: bool | None = None,
 ) -> None:
-    """thread_key / due_at / due_has_time 可选字段落 body（两个 push 方法共用）。"""
+    """两种推送共用的业务键和截止时间，未指定的字段不发送。"""
     if thread_key is not None:
         require_nonempty(thread_key, field="thread_key", fn=fn)
         body["thread_key"] = thread_key
@@ -121,7 +118,10 @@ class MessagesAPI:
         self._request = request_fn
 
     async def batch_push(self, messages: list[dict]) -> dict:
-        """检查 failure_count 和每项 code，整批 HTTP 成功仍可能有单项失败。"""
+        """逐条透传 JSON，可在每条消息中提供 ISO 8601 字符串 due_at 和布尔值 due_has_time。
+
+        检查 failure_count 和每项 code，整批 HTTP 成功仍可能有单项失败。
+        """
         return await self._request("POST", _MESSAGE_BATCH_PATH, json={"messages": messages})
 
     async def push_normal(
@@ -145,6 +145,9 @@ class MessagesAPI:
         `emoo_user_id` 不传时取请求头 Emoo-User-Id。
         `thread_key` 幂等锚点：同 key 重推刷新内容并浮回（≤128 字）。
         `due_at` 朴素值按 UTC 解释，序列化 +08:00。
+        `due_has_time=True` 表示到点即逾期，False 表示当天过完才逾期。
+        默认不发送该字段，新版 EMOO 按 Asia/Shanghai 推断，零点整视为只有日期。
+        同一 `thread_key` 重推会同时覆盖截止时间和该标志。
         `files` 交付文件（FileDelivery 或 `{file_key, file_name}`）：与 content
         至少一项；只发文件时 body 不带 content。同 thread_key 重推替换文件列表。
 
@@ -259,8 +262,8 @@ class MessagesAPI:
         （assistant 消息）；远端生成最多 500 字的纯文本预览，展开显示完整正文。
         `ws_agent_key` 必填非空；`chat_id` 不传时自动创建新对话。
         `chat_id` v2.1.0 为 integer（minimum 1）——容忍 str 传入，序列化时
-        int() 收口（非数字 str 本地 ValueError）。`thread_key` / `due_at`
-        语义同 push_normal。`files` 语义同 push_normal（只发文件时新建会话的
+        int() 收口（非数字 str 本地 ValueError）。`thread_key` / `due_at` /
+        `due_has_time` 语义同 push_normal。`files` 语义同 push_normal（只发文件时新建会话的
         标题由 emoo 用文件名生成）。
         `title`（v2.7.0，可选，≤200，emoo 侧超过 100 字截断）：新建会话的标题，
         由调用方按待办意图给（SDK 不截正文、不调模型）；空白不传，超长本地
@@ -270,6 +273,7 @@ class MessagesAPI:
         `approval_request`（工作项 swagger v2.6.0）— 审批卡事件体，字段与
         回合内 approval_request 协议完全一致（approval_id / title / summary /
         ttl_seconds / fields / actions / supersedes / callback_member_id_format）。
+        `datetime` 仅用于顶层审批字段，值为 `YYYY-MM-DD HH:MM`，不能作为表格列。
         卡落在收件人与该 agent 的会话里，待办指向该会话；content 可省
         （emoo 用卡 summary 当待办摘要），带了就作为待办摘要。约束：
         - 卡与 `files` 互斥（emoo 整条拒收），本地同样 fail fast

@@ -14,7 +14,7 @@ swagger v1.3.0 新增（首页外皮定制）：
 - `set_feedback`：消息点赞/点踩/取消
 - `tool_calls`：消息工具调用详情（执行过程的工具卡片还原；回答下方的结果卡读 `history` 的 `ChatMessage.results`）
 - `decide_approval` / `revise_approval`：审批卡决策/修订
-- `download_generated_file`：生成文件下载（二进制流，24h 暂存）
+- `download_generated_file`：生成文件下载（二进制流，文件随会话长期保留）
 
 服务身份主动推送使用 call("addAgentMessage", body=...)。
 
@@ -271,15 +271,19 @@ class ChatsAPI:
         服务端强校验：越权、过期、已决策一律拒绝。决策后同步执行内部写卡，
         响应 `ApprovalState.execution` 携带执行进度。
 
+        日期类字段传字符串。`date` 用 `YYYY-MM-DD`，`datetime` 用
+        `YYYY-MM-DD HH:mm`（如 `2026-12-10 00:00`）。外部智能体的审批卡
+        仅允许顶层字段使用 `datetime`，表格列不支持。SDK 原样传递字段值。
+
         从会话历史读取卡片后，按同一成员格式提交 field_values，响应也使用该格式。
         声明 open_id 的 Agent 卡与平台内部卡使用 open_id / open_ids；未声明或
         声明 ws_user_id 的 Agent 卡使用正整数 ws_user id / ws_user_ids。
         reject 宽松（草稿引用已离区成员不阻断）；approve 仍严格校验成员存在
         与工作区归属。
 
-        错误码（2026-11-21 联调实测，swagger 未同步）：4231
-        approval_not_found（卡片不存在/非本人/他人会话，data 带 status 回显）；
-        4228 approval_already_decided（已决策，data 带 status/action）。
+        常见错误包括 4231 approval_not_found（卡片不存在或非本人审批）、
+        4228 approval_already_decided（已决策）、4229 approval_expired（已过期）
+        和 4230 approval_field_values_invalid（表单值非法，原因见 data.reason）。
         """
         body: dict[str, Any] = {"action_key": action_key}
         if field_values is not None:
@@ -319,13 +323,14 @@ class ChatsAPI:
 
         `token` 来自 `history` 返回的 `ChatMessage.results`（type=file 的
         `file_token`，chat swagger 2.2.0 起），也可从 `tool_calls` 的 result
-        内取。文件服务端暂存 24h；过期或
-        非本人按 swagger 为 HTTP 404（EmooError）。**防御**：emoo 其他端点
-        的业务错误统一是 HTTP 200 + JSON envelope，若下载路径也出现该形态
-        （联调记录项之一），按 Content-Type 识别并抛 EmooError，不会把
-        JSON 错误正文当文件内容返回。非 JSON 响应包，走流式请求整体读入
-        内存（生成文件体量可控；超大文件场景再议分块）。`filename` 解析自
-        Content-Disposition（RFC 5987 支持中文名）。
+        内取。`edit_office_file` 生成的版本也用此接口，保留 `ver-` 前缀。
+
+        生成文件随会话长期保留。会话已删除、文件不存在或非本人访问均抛出
+        `EmooError`（`status_code == 404`），无法区分原因。旧版 EMOO 的
+        临时文件过期也可能返回 404。
+
+        HTTP 200 的 JSON 业务错误同样抛出 `EmooError`。二进制响应整体读入
+        内存，`filename` 解析自 Content-Disposition（RFC 5987 支持中文名）。
         """
         resp = await self._stream_request(
             "GET", f"{_CHAT_PATH}/generated-files/download", params={"token": token}
@@ -348,7 +353,12 @@ class ChatsAPI:
             await resp.aclose()
 
     async def add_agent_message(self, chat_id: int, **fields: Any) -> dict:
-        """应用主动向已有智能体会话追加消息。"""
+        """应用主动向已有智能体会话追加消息。
+
+        `approval_request` 中的 `datetime` 仅限顶层字段，值用
+        `YYYY-MM-DD HH:mm`，不能作为表格列。旧版 EMOO 可能只支持
+        `date`（`YYYY-MM-DD`）。
+        """
         return await self._request("POST", f"{_CHAT_PATH}/agent-messages",
                                    json=dict(chat_id=chat_id, **fields))
 

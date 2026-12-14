@@ -19,10 +19,11 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .._base import segment, require_nonempty
+from .._base import UNSET, require_nonempty, segment
 from .types import (
     DirectSendResult,
     MarkReadResult,
@@ -37,30 +38,26 @@ from .types import (
 
 __all__ = ["WorkItemsAPI"]
 
-# 后端按 Asia/Shanghai 解读 due_at 文本（与 messages/client.py 同一口径）
-_CN_TZ = timezone(timedelta(hours=8))
 _WORK_ITEM_PATH = "/open-api/v1/work_item"
 _SENT_PATH = f"{_WORK_ITEM_PATH}/sent"
 
 
-def _fmt_due(due_at: date | str | None) -> str | None:
-    """due_at 归一为后端接受的两种写法之一。
+def _shanghai_zone(year: int) -> tzinfo:
+    try:
+        return ZoneInfo("Asia/Shanghai")
+    except ZoneInfoNotFoundError as exc:
+        # 无系统时区库时仍支持现代待办。上海最后一次使用夏令时在 1991 年。
+        if year < 1992:
+            raise ValueError("换算历史截止时间需要安装 tzdata 或直接传上海时间字符串") from exc
+        return timezone(timedelta(hours=8))
 
-    date → 'YYYY-MM-DD'（只有日期，当天过完才逾期）；datetime →
-    'YYYY-MM-DD HH:MM'（有具体时间，到点即逾期）；str 透传，格式由后端校验。
 
-    后端按 Asia/Shanghai 解读这个字符串，所以带时区的 datetime 必须先换算到
-    +08:00 再取墙面时间 —— 直接 strftime 会把绝对时刻整体平移（UTC 10:00 被
-    读成 10:00+08:00，差 8 小时，发出去就可能已经逾期）。朴素 datetime 无从
-    消歧，按墙面时间原样用，与契约的 Shanghai 口径一致。秒被丢弃：后端只收
-    到分钟。
-    """
-    if due_at is None:
-        return None
+def _fmt_due(due_at: date | datetime | str | None) -> str | None:
+    """直发用文本精度区分日期和具体时间，字符串沿用原样透传。"""
     if isinstance(due_at, datetime):
-        # 必须先判 datetime：它是 date 的子类，走 date 分支会丢掉时间成分
-        local = due_at.astimezone(_CN_TZ) if due_at.tzinfo else due_at
-        return local.strftime("%Y-%m-%d %H:%M")
+        if due_at.utcoffset() is not None:
+            due_at = due_at.astimezone(_shanghai_zone(due_at.year))
+        return due_at.replace(tzinfo=None).isoformat(sep=" ", timespec="minutes")
     if isinstance(due_at, date):
         return due_at.isoformat()
     return due_at
@@ -73,21 +70,32 @@ class WorkItemsAPI:
         self._request = request_fn
 
     async def create(self, content: str, *, due_at: datetime | None = None,
-                     tag_id: int | None = None, due_has_time: bool | None = None) -> dict:
-        """due_has_time：截止时间是否带具体时刻。True=到点即逾期，False=只有日期、
-        当天过完才逾期；None（默认）由服务端按 Asia/Shanghai 推断（due_at 为 0 点整
-        算只有日期，其余算有具体时间）。"""
-        return await self._request("POST", _WORK_ITEM_PATH, json={
+                     due_has_time: bool | None = None, tag_id: int | None = None) -> dict:
+        """创建个人待办。due_has_time 为 True 时到点逾期，False 时当天结束后逾期。
+
+        默认不发送该字段，新版 EMOO 按 Asia/Shanghai 推断，零点整视为只有日期。
+        """
+        body = {
             "content": content, "due_at": due_at.isoformat() if due_at else None, "tag_id": tag_id,
-            "due_has_time": due_has_time,
-        })
+        }
+        if due_has_time is not None:
+            body["due_has_time"] = due_has_time
+        return await self._request("POST", _WORK_ITEM_PATH, json=body)
 
     async def list(self, **filters: Any) -> dict:
         """可传 scope、tag_id、not_taged、page_size 和 current_page。"""
         return await self._request("GET", _WORK_ITEM_PATH, params=filters)
 
-    async def update(self, item_id: int, **changes: Any) -> dict:
-        """只提交显式传入的字段，传 None 可清空可空字段。"""
+    async def update(self, item_id: int, *, due_at: datetime | str | None = UNSET,
+                     due_has_time: bool | None = UNSET, **changes: Any) -> dict:
+        """只提交显式传入的字段。省略 due_at 保留原值，传 None 清空截止时间。
+
+        due_has_time 仅随 due_at 一起生效，推断规则同 create。
+        """
+        if due_at is not UNSET:
+            changes["due_at"] = due_at
+        if due_has_time is not UNSET:
+            changes["due_has_time"] = due_has_time
         body = {k: v.isoformat() if isinstance(v, datetime) else v for k, v in changes.items()}
         return await self._request("PUT", f"{_WORK_ITEM_PATH}/{segment(item_id)}", json=body)
 
@@ -152,7 +160,7 @@ class WorkItemsAPI:
         *,
         recipient_open_ids: list[str] | None = None,
         group_ids: list[int] | None = None,
-        due_at: date | str | None = None,
+        due_at: date | datetime | str | None = None,
         track_progress: bool = False,
     ) -> DirectSendResult:
         """POST /work_item/send — 直发站内信。
@@ -161,10 +169,9 @@ class WorkItemsAPI:
         `recipient_open_ids` 与 `group_ids` 至少一项（都空 → 本地直接
         ValueError，后端同样 4015）。收件人并集去重后送达，`total` 为实际
         送达人数。`track_progress=True` 时为发送人创建回执追踪待办。
-        `content` ≤2000 字（后端校验）；`due_at` 传 date = 只有日期（当天过完
-        才逾期），传 datetime = 有具体时间（到点即逾期），也可直接传
-        'YYYY-MM-DD' / 'YYYY-MM-DD HH:MM' 字符串。后端按 Asia/Shanghai 解读：
-        带时区的 datetime 会先换算到 +08:00，朴素 datetime 按字面时间用。
+        `content` ≤2000 字（后端校验）。`due_at` 可传 date 或 datetime，
+        也可传 YYYY-MM-DD 或 YYYY-MM-DD HH:MM。时间按上海时间精确到分钟，
+        有时区的 datetime 先转为北京时间。旧版 EMOO 请只传日期。
 
         错误码：4006；4012 data_not_found（open_id/group_id 不存在）；
         4015（收件人全空）；4084。

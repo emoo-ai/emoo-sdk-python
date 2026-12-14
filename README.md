@@ -101,6 +101,32 @@ agent = await user.call("retrieveAgent", path={"ws_agent_key": agent_key})
 items = await user.call("listWorkItems", query={"page_size": 10})
 ```
 
+### 待办截止时间
+
+`work_items.create`、`work_items.update`、`todos.send`、`messages.push_normal` 和 `messages.push_agent` 可在传入 `due_at` 时指定 `due_has_time`。设为 `True` 表示到点逾期，`False` 表示当天结束后逾期。省略时新版 EMOO 按上海时间推断，零点整视为只有日期，其余视为具体时刻。
+
+```python
+from datetime import datetime
+
+midnight = datetime.fromisoformat("2026-12-10T00:00:00+08:00")
+# 12 月 10 日零点截止
+item = await user.work_items.create("确认交期", due_at=midnight, due_has_time=True)
+# 改为 12 月 10 日全天有效
+await user.work_items.update(item["id"], due_at=midnight, due_has_time=False)
+```
+
+- 更新时省略 `due_at` 保持原值，单传 `due_has_time` 不生效。传 `due_at=None` 清空截止时间。用同一 `thread_key` 重推时，请一并传入要保留的截止时间和标志。
+- 建议传带时区的 `datetime`。无时区时，个人待办创建和更新按上海时间处理，单条消息推送（含 `todos.send`）沿用 UTC 解释。批量推送 `messages.batch_push` 逐条透传 JSON，`due_at` 用带偏移量的 ISO 8601 字符串。
+- 直发站内信 `work_items.send` 只用 `due_at` 区分精度。可传 `date`、`datetime` 或字符串（`2026-12-10`、`2026-12-10 00:00`）。带时区的时间先转为上海时间，再保留到分钟。若系统没有时区数据库，换算 1992 年以前的时间需安装 `tzdata` 或直接传上海时间字符串。
+- `list_sent` 和 `list_sent_recipients` 返回的纯日期为 `date`，具体时间为 `datetime`（包括午夜），无截止时间为 `None`。无时区的时间按上海时间解读。
+- 新版 `work_items.statistic()` 的逾期、今日到期和未来三天到期互不重叠。旧版不返回逾期数时，`work_item_overdue_count` 为 `None`，与明确返回的 `0` 区分。对接旧版时请省略 `due_has_time`，直发只传日期。
+
+### 智能体审批和生成文件
+
+审批卡的 `date` 值用 `YYYY-MM-DD`。新版支持顶层 `datetime` 字段，值用 `YYYY-MM-DD HH:mm`（如 `2026-12-10 15:30`），表格列不能使用 `datetime`。SDK 原样传递这些字符串。兼容旧版时请使用 `date`。
+
+用 `await user.chats.download_generated_file(token)` 下载本人会话中的生成文件，原样传入 `file_token`（包括 `ver-` 前缀）。新版随会话长期保留文件。会话已删除、文件不存在或非本人访问都会抛出 `EmooError`，且 `status_code == 404`。旧版临时文件过期也可能返回 404，不能据此判断具体原因。
+
 ## 接口范围
 
 随包契约对应 101 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。

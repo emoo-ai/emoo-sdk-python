@@ -1131,6 +1131,7 @@ async def test_tool_calls_generate_file_dict_result() -> None:
 @pytest.mark.asyncio
 async def test_decide_approval_with_field_values() -> None:
     client = _client()
+    values = {"due_date": "2026-12-01", "start_at": "2026-12-01 00:00"}
     with respx.mock(base_url=BASE_URL) as router:
         route = router.post("/open-api/v1/chat/approvals/appr_1/decide").mock(
             return_value=httpx.Response(
@@ -1144,7 +1145,7 @@ async def test_decide_approval_with_field_values() -> None:
                         "action_key": "approve",
                         "decided_at": "2026-01-01T00:00:00Z",
                         "expires_at": "2026-01-02T00:00:00Z",
-                        "field_values": {"due_date": "2026-12-01"},
+                        "field_values": values,
                         "execution": {"rows_written": 3},
                     }
                 ),
@@ -1153,13 +1154,14 @@ async def test_decide_approval_with_field_values() -> None:
         state = await client.chats.decide_approval(
             "appr_1",
             action_key="approve",
-            field_values={"due_date": "2026-12-01"},
+            field_values=values,
         )
 
         assert _body_of(route) == {
             "action_key": "approve",
-            "field_values": {"due_date": "2026-12-01"},
+            "field_values": values,
         }
+        assert state.field_values == values
         assert state.status == "approved"
         assert state.execution_status == "succeeded"
         assert state.execution == {"rows_written": 3}
@@ -1329,14 +1331,17 @@ async def test_download_generated_file_json_envelope_raises() -> None:
 
 
 @pytest.mark.asyncio
-async def test_download_generated_file_expired_404() -> None:
-    """过期/不存在/非本人一律 HTTP 404（不区分原因）。"""
+@pytest.mark.parametrize("token", ["tok_missing", "ver-missing"])
+async def test_download_generated_file_unavailable_404(token: str) -> None:
+    """会话已删除、文件不存在、非本人及旧版文件过期均返回 HTTP 404。"""
     client = _client()
     with respx.mock(base_url=BASE_URL) as router:
-        router.get("/open-api/v1/chat/generated-files/download").mock(
+        route = router.get("/open-api/v1/chat/generated-files/download").mock(
             return_value=httpx.Response(404, text="Not Found")
         )
         with pytest.raises(EmooError) as exc:
-            await client.chats.download_generated_file("tok_expired")
+            await client.chats.download_generated_file(token)
         assert exc.value.status_code == 404
+        assert _query_of(route) == {"token": token}
+        assert route.call_count == 1
     await client.close()
