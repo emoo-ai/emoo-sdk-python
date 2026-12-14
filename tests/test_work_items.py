@@ -297,6 +297,14 @@ async def test_send_datetime_due_keeps_time() -> None:
             "内容", recipient_open_ids=["ou_a"], due_at="2026-12-01 23:59"
         )
         assert _body_of(route)["due_at"] == "2026-12-01 23:59"
+
+        # 带时区的必须换算到 +08:00 再取墙面时间：后端按 Asia/Shanghai 读这个字符串，
+        # 直接 strftime 会把绝对时刻整体平移 8 小时（发出去可能已经逾期）
+        await client.work_items.send(
+            "内容", recipient_open_ids=["ou_a"],
+            due_at=dt.datetime(2026, 12, 1, 10, 0, tzinfo=dt.timezone.utc),
+        )
+        assert _body_of(route)["due_at"] == "2026-12-01 18:00"
     await client.close()
 
 

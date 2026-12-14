@@ -9,7 +9,7 @@
 不在客户端重复约束（OpenAPI 是唯一行为约束来源）。
 """
 
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel

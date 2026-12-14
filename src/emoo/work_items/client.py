@@ -19,7 +19,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from .._base import segment, require_nonempty
@@ -37,6 +37,8 @@ from .types import (
 
 __all__ = ["WorkItemsAPI"]
 
+# 后端按 Asia/Shanghai 解读 due_at 文本（与 messages/client.py 同一口径）
+_CN_TZ = timezone(timedelta(hours=8))
 _WORK_ITEM_PATH = "/open-api/v1/work_item"
 _SENT_PATH = f"{_WORK_ITEM_PATH}/sent"
 
@@ -45,14 +47,20 @@ def _fmt_due(due_at: date | str | None) -> str | None:
     """due_at 归一为后端接受的两种写法之一。
 
     date → 'YYYY-MM-DD'（只有日期，当天过完才逾期）；datetime →
-    'YYYY-MM-DD HH:MM'（有具体时间，到点即逾期），按本地时间解读、丢掉秒
-    与时区；str 透传，格式由后端校验。
+    'YYYY-MM-DD HH:MM'（有具体时间，到点即逾期）；str 透传，格式由后端校验。
+
+    后端按 Asia/Shanghai 解读这个字符串，所以带时区的 datetime 必须先换算到
+    +08:00 再取墙面时间 —— 直接 strftime 会把绝对时刻整体平移（UTC 10:00 被
+    读成 10:00+08:00，差 8 小时，发出去就可能已经逾期）。朴素 datetime 无从
+    消歧，按墙面时间原样用，与契约的 Shanghai 口径一致。秒被丢弃：后端只收
+    到分钟。
     """
     if due_at is None:
         return None
     if isinstance(due_at, datetime):
         # 必须先判 datetime：它是 date 的子类，走 date 分支会丢掉时间成分
-        return due_at.strftime("%Y-%m-%d %H:%M")
+        local = due_at.astimezone(_CN_TZ) if due_at.tzinfo else due_at
+        return local.strftime("%Y-%m-%d %H:%M")
     if isinstance(due_at, date):
         return due_at.isoformat()
     return due_at
@@ -155,7 +163,8 @@ class WorkItemsAPI:
         送达人数。`track_progress=True` 时为发送人创建回执追踪待办。
         `content` ≤2000 字（后端校验）；`due_at` 传 date = 只有日期（当天过完
         才逾期），传 datetime = 有具体时间（到点即逾期），也可直接传
-        'YYYY-MM-DD' / 'YYYY-MM-DD HH:MM' 字符串。
+        'YYYY-MM-DD' / 'YYYY-MM-DD HH:MM' 字符串。后端按 Asia/Shanghai 解读：
+        带时区的 datetime 会先换算到 +08:00，朴素 datetime 按字面时间用。
 
         错误码：4006；4012 data_not_found（open_id/group_id 不存在）；
         4015（收件人全空）；4084。
