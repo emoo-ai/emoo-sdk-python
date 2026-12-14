@@ -53,10 +53,17 @@ class MarkReadResult(BaseModel):
 
 
 class WorkItemStatistic(BaseModel):
-    """首页待办统计（外皮首页待办区角标/分组 tab 数据源）。"""
+    """首页待办统计（外皮首页待办区角标/分组 tab 数据源）。
+
+    逾期 / 今日到期 / 三天内到期三个数互不重叠：expire_today 不含已逾期，
+    expire_in3_days 指明天到大后天、不含今天。要「含逾期的今日待办」得自己
+    把 overdue 加回去。
+    """
 
     work_item_pending_count: int
     work_item_unread_count: int
+    # 已逾期；与下面两个计数互不重叠
+    work_item_overdue_count: int | None = None
     work_item_expire_today_count: int
     work_item_expire_in3_days_count: int
     work_item_done_count: int
@@ -99,7 +106,9 @@ class SentBatch(BaseModel):
     title: str | None = None
     content: str | None = None
     sent_at: datetime | None = None
-    due_at: date | None = None
+    # 批次快照原样存的文本：'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM'，
+    # 不能用 date —— 带时刻的值会让整页解析失败
+    due_at: str | None = None
     withdrawn: bool | None = None
     withdrawn_by_admin: bool | None = None
     track_item_id: int | None = None
@@ -135,7 +144,8 @@ class SentRecipients(BaseModel):
     """批次详情：正文全文 + 撤回状态 + 追踪项 + 收件人名单。"""
 
     content: str
-    due_at: date | None = None
+    # 同 SentBatch.due_at：'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM'
+    due_at: str | None = None
     withdrawn: bool | None = None
     withdrawn_by_admin: bool | None = None
     track_item_id: int | None = None

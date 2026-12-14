@@ -54,7 +54,10 @@ _MESSAGE_BATCH_PATH = f"{_MESSAGE_PATH}/batch"
 _MAX_DELETE_BATCH = 50
 _MAX_TITLE = 200  # emoo AgentMessageInfo.title 上限；空白串 emoo 同样拒收
 
-# 朴素 due_at 按 UTC 解释，序列化为 +08:00 墙面时间
+# 朴素 due_at 按 UTC 解释，序列化为 +08:00 墙面时间。
+# 注意：朴素的 datetime(y, m, d) 会变成当天 08:00+08:00，而服务端在不传
+# due_has_time 时按「0 点整 = 只有日期」推断 —— 想表达「整日截止」要么带
+# +08:00 时区，要么显式传 due_has_time=False。
 _CN_TZ = timezone(timedelta(hours=8))
 
 

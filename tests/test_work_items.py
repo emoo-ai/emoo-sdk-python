@@ -273,17 +273,60 @@ async def test_send_rejects_empty_content() -> None:
 
 
 @pytest.mark.asyncio
-async def test_send_rejects_datetime_due() -> None:
-    """due_at 是日期字段：datetime（date 的子类）显式拒绝，不静默截断。"""
+async def test_send_datetime_due_keeps_time() -> None:
+    """datetime → 'YYYY-MM-DD HH:MM'（到点即逾期）；date → 纯日期（当天过完才逾期）。
+
+    后端的 due_at 是文本字段，两种写法都收，不能在本地把 datetime 挡掉。
+    """
     import datetime as dt
 
     client = _client()
-    with pytest.raises(ValueError, match="date"):
-        await client.work_items.send(
-            "内容",
-            recipient_open_ids=["ou_a"],
-            due_at=dt.datetime(2026, 12, 1, 10, 0),
+    with respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/work_item/send").mock(
+            return_value=httpx.Response(
+                200, json=_envelope({"approval_id": "appr_3", "total": 1})
+            )
         )
+        await client.work_items.send(
+            "内容", recipient_open_ids=["ou_a"], due_at=dt.datetime(2026, 12, 1, 10, 0)
+        )
+        assert _body_of(route)["due_at"] == "2026-12-01 10:00"
+
+        # 字符串原样透传，格式交后端校验
+        await client.work_items.send(
+            "内容", recipient_open_ids=["ou_a"], due_at="2026-12-01 23:59"
+        )
+        assert _body_of(route)["due_at"] == "2026-12-01 23:59"
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_sent_list_accepts_due_with_time() -> None:
+    """批次快照的 due_at 可能带时刻，模型不能用 date —— 否则整页解析失败。"""
+    client = _client()
+    with respx.mock(base_url=BASE_URL) as router:
+        router.get("/open-api/v1/work_item/sent").mock(
+            return_value=httpx.Response(
+                200,
+                json=_envelope(
+                    {
+                        "total": 1,
+                        "page_size": 20,
+                        "current_page": 1,
+                        "total_pages": 1,
+                        "results": [
+                            {
+                                "approval_id": "appr_1",
+                                "content": "内容",
+                                "due_at": "2026-12-10 15:30",
+                            }
+                        ],
+                    }
+                ),
+            )
+        )
+        page = await client.work_items.list_sent()
+        assert page.results[0].due_at == "2026-12-10 15:30"
     await client.close()
 
 

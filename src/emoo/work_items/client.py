@@ -42,19 +42,17 @@ _SENT_PATH = f"{_WORK_ITEM_PATH}/sent"
 
 
 def _fmt_due(due_at: date | str | None) -> str | None:
-    """due_at 归一为 YYYY-MM-DD 字符串。
+    """due_at 归一为后端接受的两种写法之一。
 
-    date 实例走 isoformat，str 透传（格式由后端校验）；datetime 是 date
-    的子类但带时间成分，序列化会得到时间戳而非日期（后端 400）——显式
-    拒绝，提示传 date。
+    date → 'YYYY-MM-DD'（只有日期，当天过完才逾期）；datetime →
+    'YYYY-MM-DD HH:MM'（有具体时间，到点即逾期），按本地时间解读、丢掉秒
+    与时区；str 透传，格式由后端校验。
     """
     if due_at is None:
         return None
     if isinstance(due_at, datetime):
-        raise ValueError(
-            "WorkItemsAPI.send: due_at 是日期字段（YYYY-MM-DD），"
-            "请传 date 而不是 datetime"
-        )
+        # 必须先判 datetime：它是 date 的子类，走 date 分支会丢掉时间成分
+        return due_at.strftime("%Y-%m-%d %H:%M")
     if isinstance(due_at, date):
         return due_at.isoformat()
     return due_at
@@ -155,7 +153,9 @@ class WorkItemsAPI:
         `recipient_open_ids` 与 `group_ids` 至少一项（都空 → 本地直接
         ValueError，后端同样 4015）。收件人并集去重后送达，`total` 为实际
         送达人数。`track_progress=True` 时为发送人创建回执追踪待办。
-        `content` ≤2000 字（后端校验）；`due_at` 为 YYYY-MM-DD。
+        `content` ≤2000 字（后端校验）；`due_at` 传 date = 只有日期（当天过完
+        才逾期），传 datetime = 有具体时间（到点即逾期），也可直接传
+        'YYYY-MM-DD' / 'YYYY-MM-DD HH:MM' 字符串。
 
         错误码：4006；4012 data_not_found（open_id/group_id 不存在）；
         4015（收件人全空）；4084。
