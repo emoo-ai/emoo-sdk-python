@@ -222,7 +222,7 @@
         "properties": {
           "key": { "type": "string", "minLength": 1, "description": "卡内唯一字段键" },
           "label": { "type": "string", "description": "展示标签；缺省显示 key" },
-          "type": { "type": "string", "enum": ["text", "number", "select", "date", "table"] },
+          "type": { "type": "string", "enum": ["text", "number", "select", "date", "datetime", "table"], "description": "date 的值为 YYYY-MM-DD；datetime（日期 + 时间，到分钟）的值为 YYYY-MM-DD HH:mm，只能用于顶层字段，不能作为表格列" },
           "editable": { "type": "boolean", "default": false },
           "value": { "nullable": true, "description": "默认值；类型须与 type 一致。select 单选为字符串/数值或 {other: 内容}；多选为这些值的数组，允许空数组，不允许重复项，最多一个自定义项。table 为行数组（行 = {列key: 格值}，缺格视为空格，≤100 行）" },
           "old_value": { "nullable": true, "description": "变更前旧值，结构同 value，仅展示，不校验当前选项集合或长度上限。table 为表级对比（与当前行不同渲染旧表，不做单元格 diff）" },

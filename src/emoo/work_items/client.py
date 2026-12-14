@@ -19,10 +19,10 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from .._base import segment, require_nonempty
+from .._base import UNSET, require_nonempty, segment
 from .types import (
     DirectSendResult,
     MarkReadResult,
@@ -41,20 +41,12 @@ _WORK_ITEM_PATH = "/open-api/v1/work_item"
 _SENT_PATH = f"{_WORK_ITEM_PATH}/sent"
 
 
-def _fmt_due(due_at: date | str | None) -> str | None:
-    """due_at 归一为 YYYY-MM-DD 字符串。
-
-    date 实例走 isoformat，str 透传（格式由后端校验）；datetime 是 date
-    的子类但带时间成分，序列化会得到时间戳而非日期（后端 400）——显式
-    拒绝，提示传 date。
-    """
-    if due_at is None:
-        return None
+def _fmt_due(due_at: date | datetime | str | None) -> str | None:
+    """直发用文本精度区分日期和具体时间，字符串沿用原样透传。"""
     if isinstance(due_at, datetime):
-        raise ValueError(
-            "WorkItemsAPI.send: due_at 是日期字段（YYYY-MM-DD），"
-            "请传 date 而不是 datetime"
-        )
+        if due_at.tzinfo is not None:
+            due_at = due_at.astimezone(timezone(timedelta(hours=8)))
+        return due_at.strftime("%Y-%m-%d %H:%M")
     if isinstance(due_at, date):
         return due_at.isoformat()
     return due_at
@@ -67,17 +59,32 @@ class WorkItemsAPI:
         self._request = request_fn
 
     async def create(self, content: str, *, due_at: datetime | None = None,
-                     tag_id: int | None = None) -> dict:
-        return await self._request("POST", _WORK_ITEM_PATH, json={
+                     due_has_time: bool | None = None, tag_id: int | None = None) -> dict:
+        """创建个人待办。due_has_time 为 True 时到点逾期，False 时当天结束后逾期。
+
+        默认不发送该字段，新版 EMOO 按 Asia/Shanghai 推断，零点整视为只有日期。
+        """
+        body = {
             "content": content, "due_at": due_at.isoformat() if due_at else None, "tag_id": tag_id,
-        })
+        }
+        if due_has_time is not None:
+            body["due_has_time"] = due_has_time
+        return await self._request("POST", _WORK_ITEM_PATH, json=body)
 
     async def list(self, **filters: Any) -> dict:
         """可传 scope、tag_id、not_taged、page_size 和 current_page。"""
         return await self._request("GET", _WORK_ITEM_PATH, params=filters)
 
-    async def update(self, item_id: int, **changes: Any) -> dict:
-        """只提交显式传入的字段，传 None 可清空可空字段。"""
+    async def update(self, item_id: int, *, due_at: datetime | str | None = UNSET,
+                     due_has_time: bool | None = UNSET, **changes: Any) -> dict:
+        """只提交显式传入的字段。省略 due_at 保留原值，传 None 清空截止时间。
+
+        due_has_time 仅随 due_at 一起生效，推断规则同 create。
+        """
+        if due_at is not UNSET:
+            changes["due_at"] = due_at
+        if due_has_time is not UNSET:
+            changes["due_has_time"] = due_has_time
         body = {k: v.isoformat() if isinstance(v, datetime) else v for k, v in changes.items()}
         return await self._request("PUT", f"{_WORK_ITEM_PATH}/{segment(item_id)}", json=body)
 
@@ -142,7 +149,7 @@ class WorkItemsAPI:
         *,
         recipient_open_ids: list[str] | None = None,
         group_ids: list[int] | None = None,
-        due_at: date | str | None = None,
+        due_at: date | datetime | str | None = None,
         track_progress: bool = False,
     ) -> DirectSendResult:
         """POST /work_item/send — 直发站内信。
@@ -151,7 +158,9 @@ class WorkItemsAPI:
         `recipient_open_ids` 与 `group_ids` 至少一项（都空 → 本地直接
         ValueError，后端同样 4015）。收件人并集去重后送达，`total` 为实际
         送达人数。`track_progress=True` 时为发送人创建回执追踪待办。
-        `content` ≤2000 字（后端校验）；`due_at` 为 YYYY-MM-DD。
+        `content` ≤2000 字（后端校验）。`due_at` 可传 date 或 datetime，
+        也可传 YYYY-MM-DD 或 YYYY-MM-DD HH:MM。时间按上海时间精确到分钟，
+        有时区的 datetime 先转为北京时间。旧版 EMOO 请只传日期。
 
         错误码：4006；4012 data_not_found（open_id/group_id 不存在）；
         4015（收件人全空）；4084。

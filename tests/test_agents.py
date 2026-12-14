@@ -2,6 +2,7 @@
 
 import time
 import json
+from importlib.resources import files
 from typing import Any
 
 import httpx
@@ -75,6 +76,17 @@ def _body_of(route) -> dict[str, Any]:
 
 def _query_of(route) -> dict[str, str]:
     return dict(route.calls.last.request.url.params)
+
+
+def test_approval_datetime_is_top_level_only() -> None:
+    # 审批协议是独立组件，管理接口的 operationId 不直接引用它。
+    spec = files("emoo").joinpath("specs/openapi_agent.swagger.json")
+    schemas = json.loads(spec.read_text(encoding="utf-8"))["components"]["schemas"]
+    field_type = schemas["ApprovalField"]["properties"]["type"]
+    assert {"date", "datetime"} <= set(field_type["enum"])
+    # columns 递归引用 ApprovalField，列类型限制只在说明中表达。
+    assert "YYYY-MM-DD HH:mm" in field_type["description"]
+    assert "不能作为表格列" in field_type["description"]
 
 
 # --------------------------------------------------------------------------
