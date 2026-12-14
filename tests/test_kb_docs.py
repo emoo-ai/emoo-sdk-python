@@ -147,6 +147,154 @@ async def test_register_unconfirmed_file_key_raises() -> None:
 
 
 # --------------------------------------------------------------------------
+# DocsAPI.replace_file
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_replace_file_keeps_doc_identity() -> None:
+    """换源文件：doc_key 不变，file_key 与 extra 换新。"""
+    client = make_emoo()
+    with respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/data/kb-file/dk_xxx/file").mock(
+            return_value=httpx.Response(
+                200,
+                json=envelope(
+                    _doc_payload(
+                        file_key="fk_xxx2",
+                        extra={
+                            "file_name": "report.pdf",
+                            "file_size": 204800,
+                            "mime_type": "application/pdf",
+                        },
+                    )
+                ),
+            )
+        )
+        doc = await client.kb_docs.replace_file(
+            doc_key="dk_xxx",
+            file_key="fk_xxx2",
+            file_name="report.pdf",
+            file_size=204800,
+            mime_type="application/pdf",
+        )
+
+        assert body_of(route) == {
+            "file_key": "fk_xxx2",
+            "file_name": "report.pdf",
+            "file_size": 204800,
+            "mime_type": "application/pdf",
+        }
+        assert isinstance(doc, KbFileDoc)
+        # 本接口存在的意义：换的是源文件，不是文档
+        assert doc.doc_key == "dk_xxx"
+        assert doc.file_key == "fk_xxx2"
+        assert doc.extra is not None
+        assert doc.extra.file_size == 204800
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_replace_file_omits_unset_mime_type() -> None:
+    client = make_emoo()
+    with respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/data/kb-file/dk_xxx/file").mock(
+            return_value=httpx.Response(200, json=envelope(_doc_payload()))
+        )
+        await client.kb_docs.replace_file(
+            doc_key="dk_xxx", file_key="fk_xxx2", file_name="report.pdf", file_size=1
+        )
+
+        assert body_of(route) == {
+            "file_key": "fk_xxx2",
+            "file_name": "report.pdf",
+            "file_size": 1,
+        }
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_replace_file_without_edit_permission_raises() -> None:
+    """4042 = 既不是上传者本人，也没有文档编辑权。"""
+    client = make_emoo()
+    with respx.mock(base_url=BASE_URL) as router:
+        router.put("/open-api/v1/data/kb-file/dk_xxx/file").mock(
+            return_value=httpx.Response(
+                200,
+                json={"code": 4042, "message": "permission_denied", "data": None},
+            )
+        )
+        with pytest.raises(EmooError) as exc:
+            await client.kb_docs.replace_file(
+                doc_key="dk_xxx", file_key="fk_xxx2", file_name="a.pdf", file_size=1
+            )
+        assert exc.value.code == 4042
+    await client.close()
+
+
+# --------------------------------------------------------------------------
+# DocsAPI.update
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_update_title_only() -> None:
+    client = make_emoo()
+    with respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/data/kb-file/dk_xxx").mock(
+            return_value=httpx.Response(
+                200, json=envelope(_doc_payload(title="2026 年报.pdf"))
+            )
+        )
+        doc = await client.kb_docs.update(doc_key="dk_xxx", title="2026 年报.pdf")
+
+        # 没传 folder_id 就不该出现在 body 里（PATCH 语义：不传=不改）
+        assert body_of(route) == {"title": "2026 年报.pdf"}
+        assert doc.title == "2026 年报.pdf"
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_update_move_to_folder() -> None:
+    client = make_emoo()
+    with respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/data/kb-file/dk_xxx").mock(
+            return_value=httpx.Response(200, json=envelope(_doc_payload(folder_id=9)))
+        )
+        doc = await client.kb_docs.update(doc_key="dk_xxx", folder_id=9)
+
+        assert body_of(route) == {"folder_id": 9}
+        assert doc.folder_id == 9
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_update_move_to_root_sends_explicit_null() -> None:
+    """folder_id=None = 移到根，必须显式发 null，不能当成「不改」省掉。"""
+    client = make_emoo()
+    with respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/data/kb-file/dk_xxx").mock(
+            return_value=httpx.Response(
+                200, json=envelope(_doc_payload(folder_id=None))
+            )
+        )
+        doc = await client.kb_docs.update(doc_key="dk_xxx", folder_id=None)
+
+        assert body_of(route) == {"folder_id": None}
+        assert doc.folder_id is None
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_update_requires_at_least_one_field() -> None:
+    """两项都不传在本地就拦掉，不浪费一次请求（不挂任何 mock，发出去就会连不上）。"""
+    client = make_emoo()
+    with pytest.raises(ValueError):
+        await client.kb_docs.update(doc_key="dk_xxx")
+    await client.close()
+
+
+# --------------------------------------------------------------------------
 # DocsAPI.delete
 # --------------------------------------------------------------------------
 

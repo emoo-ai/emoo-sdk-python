@@ -55,6 +55,8 @@ class FolderItem(BaseModel):
     # document 专用
     file_key: str | None = None
     file_name: str | None = None
+    # document 专用：文件字节数。同步类调用方据此判断同目录同名文件是否同一份
+    file_size: int | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     source_type: str | None = None

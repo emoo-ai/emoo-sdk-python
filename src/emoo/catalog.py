@@ -49,6 +49,8 @@ _METHODS = {
     "createKbFile": ["kb_docs.register"],
     "deleteKbFile": ["kb_docs.delete"],
     "createKbFileBatch": ["kb_docs.register_batch"],
+    "replaceKbFile": ["kb_docs.replace_file"],
+    "updateKbFile": ["kb_docs.update"],
     "getKbFilePermission": ["kb_docs.get_permission"],
     "setKbFilePermission": ["kb_docs.set_permission"],
     "getUploadCredentials": ["kb_files.upload_credentials"],

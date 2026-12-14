@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "emoo 知识库文件 OpenAPI",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "知识库文件的**生命周期**接口：建档、删除、权限读写。\n\n## 前置：先拿到 file_key\n\n本模块的「建档」入参 `file_key` 来自[文件管理](openapi_kb_file.swagger.json)的客户端直传流程：\n\n```\n1. POST /data/files/upload-credentials   拿 file_key + upload 指令\n2. 按 upload.method 直传文件到对象存储\n3. POST /data/files/confirm              通知 emoo 上传完成\n4. POST /data/kb-file                    用 file_key 建 KB 文件文档（本模块）\n```\n\n## 门禁\n\n- 建档 / 删除：认证 + 工作区成员\n- 权限读写：workspace 超管（4042 permission_denied）\n\n## 权限受众三态\n\n`visible` / `deletable` 各是一个受众对象：\n\n| type | 含义 |\n| ---- | ---- |\n| `all` | workspace 全员 |\n| `none` | 不授权（仅超管与文件创建者仍可访问） |\n| `specified` | 指定用户/组（`user_open_ids` 与 `group_ids` 至少一个非空） |\n\n对外用 `user_open_ids` 标识成员（后端自动换算为内部用户），`group_ids` 直接传 ws_group id。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
@@ -148,6 +148,25 @@
           "doc_key": { "type": "string", "maxLength": 255, "description": "待删除文件文档的 doc_key" }
         },
         "required": ["doc_key"]
+      },
+      "KbFileReplaceRequest": {
+        "type": "object",
+        "description": "换源文件入参（字段同建档，无 folder_id / title）",
+        "properties": {
+          "file_key": { "type": "string", "maxLength": 255, "description": "新文件的 file_key；必须是已确认上传的文件，否则 4041 file_not_found" },
+          "file_name": { "type": "string", "maxLength": 500, "description": "新文件的原始文件名（含扩展名）；格式与大小以登记记录为准" },
+          "file_size": { "type": "integer", "minimum": 0, "maximum": 524288000, "description": "新文件的字节数" },
+          "mime_type": { "type": "string", "description": "可选，默认取登记记录" }
+        },
+        "required": ["file_key", "file_name", "file_size"]
+      },
+      "KbFileUpdateRequest": {
+        "type": "object",
+        "description": "改名 / 移动入参，PATCH 语义：不传的字段不改，title 与 folder_id 至少提供一项",
+        "properties": {
+          "title": { "type": "string", "maxLength": 500, "description": "新展示名" },
+          "folder_id": { "type": "integer", "minimum": 1, "nullable": true, "description": "移动到的 folder；null = 移到根目录。必须属于当前应用，否则 4012 data_not_found" }
+        }
       },
       "KbFileDeleteResponse": {
         "type": "object",
@@ -402,6 +421,74 @@
           },
           "400": {
             "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：items 缺失 / 为空 / 超过 500 个、单项缺 file_key / file_name / file_size、folder_path 段超 200 字符或含 . / .. / 控制字符。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/data/kb-file/{doc_key}": {
+      "put": {
+        "tags": ["知识库/上传文件"],
+        "summary": "改名 / 移动知识库文件",
+        "description": "改展示名或移动到别的 folder，**doc_key 不变**。PATCH 语义：只改传了的字段，两者至少提供一项。\n\n门禁与站内一致：改名 = 上传者本人 ∨ 文档编辑权；移动还要校验目标 folder 的新建权（移到根按工作区「知识库创建」开关）。",
+        "operationId": "updateKbFile",
+        "parameters": [
+          { "name": "doc_key", "in": "path", "required": true, "schema": { "type": "string" }, "description": "文件文档的 doc_key" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/KbFileUpdateRequest" },
+              "example": { "title": "2026年报.pdf", "folder_id": 9 }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200，data 为更新后的文档）或业务错误。可能错误码：\n- 4012 data_not_found（doc_key 或 folder_id 不存在 / 不属于当前应用）\n- 4042 permission_denied（无编辑权，或对目标 folder 无新建权）\n- 4084 invalid_open_api_user_id",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/KbFileCreateResponse" } } }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：title 与 folder_id 都没传、title 超 500 字符。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
+          }
+        }
+      }
+    },
+    "/data/kb-file/{doc_key}/file": {
+      "put": {
+        "tags": ["知识库/上传文件"],
+        "summary": "替换知识库文件的源文件",
+        "description": "给已建档的文件换一份新的源文件（本地文件改动后的增量更新）。**doc_key / 所在 folder / 权限 / 创建者全部不变**，正文由同步链按新文件重新解析、重建索引。\n\n相比「删旧建新」：站内链接、对话引用、单独配置过的文档权限都不会断，回收站也不会堆旧文档。\n\n新文件的 file_key 同样来自直传流程（upload-credentials → 直传 → confirm）。门禁：上传者本人 ∨ 文档编辑权（含文件夹继承）。",
+        "operationId": "replaceKbFile",
+        "parameters": [
+          { "name": "doc_key", "in": "path", "required": true, "schema": { "type": "string" }, "description": "文件文档的 doc_key" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/KbFileReplaceRequest" },
+              "example": { "file_key": "fk_xxx2", "file_name": "report.pdf", "file_size": 204800, "mime_type": "application/pdf" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200，data 为换完文件的文档）或业务错误。可能错误码：\n- 4012 data_not_found（doc_key 不存在、不属于当前应用，或不是文件型文档）\n- 4015 invalid_params（新文件扩展名不在白名单）\n- 4035 file_too_large（新文件超过 500MB）\n- 4041 file_not_found（新 file_key 未确认上传）\n- 4042 permission_denied（无编辑权）\n- 4084 invalid_open_api_user_id",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/KbFileCreateResponse" } } }
+          },
+          "401": {
+            "description": "认证失败（4084）",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "400": {
+            "description": "DRF 字段校验失败（HTTP 400）。可能场景：file_key / file_name / file_size 缺失、file_size 为负。",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
           }
         }

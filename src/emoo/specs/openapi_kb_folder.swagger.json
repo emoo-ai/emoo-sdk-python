@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "emoo Folder 管理 OpenAPI",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "管理 base 内的 folder（文件夹）：创建 / 更新 / 删除 / 列直接 children。\n\n- folder 是 table 与 document 共享的容器，支持树形层级（最深 10 层，超出返 4207）。\n- 写操作（POST/PUT/DELETE）限 workspace 超管（WS_OWNER / WS_ADMIN）；读（GET items）所有成员可调。\n- `GET /data/folder/items` 不传 `folder_id` = 列根级；传 int = 列指定 folder 直接 children。\n- items 接口对 table / document 按用户 Casbin READ 权限过滤（folder 本身不过滤，是公共导航）。\n- 删除 folder 时子孙级联删除，下属 table/document 上浮到祖父（不删除业务数据）。\n- 通过 Bearer token 关联当前 workspace 与 ws_app。",
     "contact": {
       "name": "emoo",
@@ -190,6 +190,11 @@
             "type": "string",
             "nullable": true,
             "description": "document 专用：文件名（从 doc.extra.file_name 取）"
+          },
+          "file_size": {
+            "type": "integer",
+            "nullable": true,
+            "description": "document 专用：文件字节数（从 doc.extra.file_size 取）。同步工具据此判断同目录同名文件是否同一份，避免重复上传"
           },
           "source_type": {
             "type": "string",
