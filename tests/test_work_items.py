@@ -5,6 +5,7 @@ import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfoNotFoundError
 
 import httpx
 import pytest
@@ -319,6 +320,8 @@ async def test_send_rejects_empty_content() -> None:
     ("2026-12-10 15:30", "2026-12-10 15:30"),
     (datetime(2026, 12, 10, 15, 30), "2026-12-10 15:30"),
     (datetime(2026, 12, 9, 16, tzinfo=timezone.utc), "2026-12-10 00:00"),
+    # 上海曾使用夏令时，固定偏移量会把此例的日期算早一天。
+    (datetime(1990, 7, 1, 15, 30, tzinfo=timezone.utc), "1990-07-02 00:30"),
 ])
 async def test_send_due_text(due, expected) -> None:
     async with _client() as client, respx.mock(base_url=BASE_URL) as router:
@@ -329,6 +332,24 @@ async def test_send_due_text(due, expected) -> None:
         assert _body_of(route) == {
             "content": "内容", "recipient_open_ids": ["ou_a"], "due_at": expected,
         }
+
+
+async def test_send_without_timezone_database(monkeypatch) -> None:
+    def unavailable(key):
+        raise ZoneInfoNotFoundError(key)
+
+    monkeypatch.setattr("emoo.work_items.client.ZoneInfo", unavailable)
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/work_item/send").respond(
+            200, json=_envelope({"approval_id": "appr_1", "total": 1})
+        )
+        current = datetime(2026, 12, 9, 16, tzinfo=timezone.utc)
+        await client.work_items.send("内容", group_ids=[1], due_at=current)
+        assert _body_of(route)["due_at"] == "2026-12-10 00:00"
+        with pytest.raises(ValueError, match="tzdata"):
+            historical = datetime(1990, 7, 1, 15, tzinfo=timezone.utc)
+            await client.work_items.send("内容", group_ids=[1], due_at=historical)
+        assert route.call_count == 1
 
 
 @pytest.mark.asyncio

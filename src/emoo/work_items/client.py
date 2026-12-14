@@ -19,8 +19,9 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .._base import UNSET, require_nonempty, segment
 from .types import (
@@ -41,12 +42,22 @@ _WORK_ITEM_PATH = "/open-api/v1/work_item"
 _SENT_PATH = f"{_WORK_ITEM_PATH}/sent"
 
 
+def _shanghai_zone(year: int) -> tzinfo:
+    try:
+        return ZoneInfo("Asia/Shanghai")
+    except ZoneInfoNotFoundError as exc:
+        # 无系统时区库时仍支持现代待办。上海最后一次使用夏令时在 1991 年。
+        if year < 1992:
+            raise ValueError("换算历史截止时间需要安装 tzdata 或直接传上海时间字符串") from exc
+        return timezone(timedelta(hours=8))
+
+
 def _fmt_due(due_at: date | datetime | str | None) -> str | None:
     """直发用文本精度区分日期和具体时间，字符串沿用原样透传。"""
     if isinstance(due_at, datetime):
-        if due_at.tzinfo is not None:
-            due_at = due_at.astimezone(timezone(timedelta(hours=8)))
-        return due_at.strftime("%Y-%m-%d %H:%M")
+        if due_at.utcoffset() is not None:
+            due_at = due_at.astimezone(_shanghai_zone(due_at.year))
+        return due_at.replace(tzinfo=None).isoformat(sep=" ", timespec="minutes")
     if isinstance(due_at, date):
         return due_at.isoformat()
     return due_at

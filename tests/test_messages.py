@@ -488,21 +488,41 @@ async def test_push_due_has_time(message_type, due_has_time) -> None:
 
 
 @pytest.mark.asyncio
-async def test_batch_push_preserves_due_has_time_per_message() -> None:
+async def test_batch_push_preserves_due_has_time_and_partial_results() -> None:
     messages = [
         {"message_type": kind, "content": "请确认", **_info(kind),
          "due_at": "2026-12-10T15:30:00+08:00", "due_has_time": timed}
         for kind, timed in [("normal", False), ("agent", True)]
     ]
+    results = {
+        "success_count": 1, "failure_count": 1,
+        "results": [
+            {"index": 0, "code": 200, "message": "success",
+             "data": {"item_id": 1, "chat_id": None, "chat_message_id": None}},
+            {"index": 1, "code": 4081, "message": "ws_agent_not_found", "data": None},
+        ],
+    }
     async with _client() as client, respx.mock(base_url=BASE_URL) as router:
-        route = router.post("/open-api/v1/message/batch").mock(
-            return_value=httpx.Response(200, json=_envelope({
-                "success_count": 2, "failure_count": 0,
-                "results": [{"index": i, "code": 200, "message": "success"} for i in range(2)],
-            }))
-        )
-        await client.messages.batch_push(messages)
+        route = router.post("/open-api/v1/message/batch").respond(200, json=_envelope(results))
+        assert await client.messages.batch_push(messages) == results
         assert _body_of(route) == {"messages": messages}
+        assert route.call_count == 1
+
+
+async def test_batch_push_rate_limited_without_replay() -> None:
+    data = {"retry_after": 30, "limit": 300}
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/message/batch").respond(
+            429, json={"code": 4154, "message": "rate_limit_exceeded", "data": data}
+        )
+        with pytest.raises(EmooError) as exc:
+            await client.messages.batch_push([
+                {"message_type": "normal", "content": "请确认", **_info("normal")}
+            ])
+        assert exc.value.status_code == 429
+        assert exc.value.code == 4154
+        assert exc.value.data == data
+        assert route.call_count == 1
 
 
 @pytest.mark.asyncio

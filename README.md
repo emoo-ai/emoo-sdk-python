@@ -117,7 +117,8 @@ await user.work_items.update(item["id"], due_at=midnight, due_has_time=False)
 
 - 更新时省略 `due_at` 保持原值，单传 `due_has_time` 不生效。传 `due_at=None` 清空截止时间。用同一 `thread_key` 重推时，请一并传入要保留的截止时间和标志。
 - 建议传带时区的 `datetime`。无时区时，个人待办创建和更新按上海时间处理，单条消息推送（含 `todos.send`）沿用 UTC 解释。批量推送 `messages.batch_push` 逐条透传 JSON，`due_at` 用带偏移量的 ISO 8601 字符串。
-- 直发站内信 `work_items.send` 只用 `due_at` 区分精度。可传 `date`、`datetime` 或字符串（`2026-12-10`、`2026-12-10 00:00`）。带时区的时间先转为北京时间，再保留到分钟。`list_sent` 和 `list_sent_recipients` 返回的纯日期为 `date`，具体时间为 `datetime`（包括午夜），无截止时间为 `None`。无时区的时间按上海时间解读。
+- 直发站内信 `work_items.send` 只用 `due_at` 区分精度。可传 `date`、`datetime` 或字符串（`2026-12-10`、`2026-12-10 00:00`）。带时区的时间先转为上海时间，再保留到分钟。若系统没有时区数据库，换算 1992 年以前的时间需安装 `tzdata` 或直接传上海时间字符串。
+- `list_sent` 和 `list_sent_recipients` 返回的纯日期为 `date`，具体时间为 `datetime`（包括午夜），无截止时间为 `None`。无时区的时间按上海时间解读。
 - 新版 `work_items.statistic()` 的逾期、今日到期和未来三天到期互不重叠。旧版不返回逾期数时，`work_item_overdue_count` 为 `None`，与明确返回的 `0` 区分。对接旧版时请省略 `due_has_time`，直发只传日期。
 
 ### 智能体审批和生成文件
