@@ -10,9 +10,9 @@
 """
 
 from datetime import date, datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator
 
 __all__ = [
     "WorkItemDetail",
@@ -28,6 +28,16 @@ __all__ = [
     "TrackSentResult",
     "SentDeleteResult",
 ]
+
+
+def _parse_sent_due(value: Any) -> Any:
+    # 直接让 Pydantic 匹配 date | datetime 会把显式的 00:00 折叠为纯日期。
+    if isinstance(value, str) and len(value) > 10:
+        return datetime.fromisoformat(value)
+    return value
+
+
+_SentDue = Annotated[date | datetime, BeforeValidator(_parse_sent_due)]
 
 
 class WorkItemDetail(BaseModel):
@@ -53,10 +63,11 @@ class MarkReadResult(BaseModel):
 
 
 class WorkItemStatistic(BaseModel):
-    """首页待办统计（外皮首页待办区角标/分组 tab 数据源）。"""
+    """新版的逾期、今日到期、未来三天到期互不重叠。旧版未返回逾期数时为 None。"""
 
     work_item_pending_count: int
     work_item_unread_count: int
+    work_item_overdue_count: int | None = None
     work_item_expire_today_count: int
     work_item_expire_in3_days_count: int
     work_item_done_count: int
@@ -86,6 +97,9 @@ class SentBatchRecipient(BaseModel):
 class SentBatch(BaseModel):
     """「我发出的」批次：一次确认的群发 + 收件人进度聚合。
 
+    `due_at` 仅有日期时为 date，指定时间（包括 00:00）时为 datetime。
+    无时区的时间按 Asia/Shanghai 解读。无截止时间时为 None。
+
     `track_item_id` null=未跟进；track_status ∈ active/stopped/completed。
     `recipients` 是发送时选的成员/用户组标签，撤回后不变；没有选择记录的
     批次（如定时任务推送）给实际收件人，无收件人为空数组（旧版 emoo 不返回
@@ -99,7 +113,7 @@ class SentBatch(BaseModel):
     title: str | None = None
     content: str | None = None
     sent_at: datetime | None = None
-    due_at: date | None = None
+    due_at: _SentDue | None = None
     withdrawn: bool | None = None
     withdrawn_by_admin: bool | None = None
     track_item_id: int | None = None
@@ -132,10 +146,10 @@ class SentRecipient(BaseModel):
 
 
 class SentRecipients(BaseModel):
-    """批次详情：正文全文 + 撤回状态 + 追踪项 + 收件人名单。"""
+    """批次正文、撤回状态、追踪项和收件人名单。due_at 精度与 SentBatch 一致。"""
 
     content: str
-    due_at: date | None = None
+    due_at: _SentDue | None = None
     withdrawn: bool | None = None
     withdrawn_by_admin: bool | None = None
     track_item_id: int | None = None

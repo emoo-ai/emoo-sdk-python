@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -173,6 +174,19 @@ async def test_todo_lifecycle():
         assert json.loads(query.calls.last.request.content) == {"thread_keys": ["erp:1"]}
         assert (await api.todos.resolve("erp:1"))["updated_count"] == 2
         assert json.loads(resolve.calls.last.request.content)["status"] == "resolved"
+
+
+@pytest.mark.parametrize("timed", [True, False])
+async def test_todo_send_forwards_due_has_time(timed):
+    async with Emoo(BASE, api_key="emoo_fixed") as api, respx.mock() as router:
+        send = router.post(V1 + "/message").mock(return_value=ok(
+            dict(item_id=9, chat_id=None, chat_message_id=None)))
+        await api.todos.send(to="alice", key="erp:1", title="审核",
+                             due_at=datetime(2026, 12, 9, 16, tzinfo=timezone.utc),
+                             due_has_time=timed)
+        body = json.loads(send.calls.last.request.content)
+        assert body["due_at"] == "2026-12-10T00:00:00+08:00"
+        assert body["due_has_time"] is timed
 
 
 async def test_knowledge_upload(tmp_path):

@@ -410,7 +410,7 @@ async def test_push_rejects_invalid_files_before_request(message_type) -> None:
 
 @pytest.mark.asyncio
 async def test_push_normal_with_thread_key_and_due_at() -> None:
-    """thread_key 透传 body 顶层；due_at 朴素 UTC → +08:00 墙面时间。"""
+    """thread_key 透传 body 顶层，due_at 从 UTC 转为 +08:00。"""
     client = _client()
     with respx.mock(base_url=BASE_URL) as router:
         route = router.post("/open-api/v1/message").mock(
@@ -432,6 +432,7 @@ async def test_push_normal_with_thread_key_and_due_at() -> None:
         body = _body_of(route)
         assert body["thread_key"] == "oa:approval-8821"
         assert body["due_at"] == "2026-09-10T18:00:00+08:00"
+        assert "due_has_time" not in body
     await client.close()
 
 
@@ -458,7 +459,70 @@ async def test_push_agent_with_thread_key_and_naive_due_at() -> None:
         body = _body_of(route)
         assert body["thread_key"] == "w:1:design:ou_a"
         assert body["due_at"] == "2026-09-10T18:00:00+08:00"
+        assert "due_has_time" not in body
     await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message_type", ["normal", "agent"])
+@pytest.mark.parametrize("due_has_time", [True, False, None])
+async def test_push_due_has_time(message_type, due_has_time) -> None:
+    """同一上海午夜可表示到点截止或只有日期，None 留给服务端推断。"""
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/message").mock(
+            return_value=httpx.Response(200, json=_envelope(
+                {"item_id": 1, "chat_id": None, "chat_message_id": None}
+            ))
+        )
+        await _push(
+            client, message_type, content="请确认",
+            due_at=datetime(2026, 12, 9, 16, tzinfo=timezone.utc),
+            due_has_time=due_has_time,
+        )
+        body = _body_of(route)
+        assert body["due_at"] == "2026-12-10T00:00:00+08:00"
+        if due_has_time is None:
+            assert "due_has_time" not in body
+        else:
+            assert body["due_has_time"] is due_has_time
+
+
+@pytest.mark.asyncio
+async def test_batch_push_preserves_due_has_time_and_partial_results() -> None:
+    messages = [
+        {"message_type": kind, "content": "请确认", **_info(kind),
+         "due_at": "2026-12-10T15:30:00+08:00", "due_has_time": timed}
+        for kind, timed in [("normal", False), ("agent", True)]
+    ]
+    results = {
+        "success_count": 1, "failure_count": 1,
+        "results": [
+            {"index": 0, "code": 200, "message": "success",
+             "data": {"item_id": 1, "chat_id": None, "chat_message_id": None}},
+            {"index": 1, "code": 4081, "message": "ws_agent_not_found", "data": None},
+        ],
+    }
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/message/batch").respond(200, json=_envelope(results))
+        assert await client.messages.batch_push(messages) == results
+        assert _body_of(route) == {"messages": messages}
+        assert route.call_count == 1
+
+
+async def test_batch_push_rate_limited_without_replay() -> None:
+    data = {"retry_after": 30, "limit": 300}
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/message/batch").respond(
+            429, json={"code": 4154, "message": "rate_limit_exceeded", "data": data}
+        )
+        with pytest.raises(EmooError) as exc:
+            await client.messages.batch_push([
+                {"message_type": "normal", "content": "请确认", **_info("normal")}
+            ])
+        assert exc.value.status_code == 429
+        assert exc.value.code == 4154
+        assert exc.value.data == data
+        assert route.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -627,7 +691,8 @@ async def test_push_agent_with_approval_request() -> None:
         "summary": "新注册工作区待确认",
         "ttl_seconds": 604800,
         "fields": [
-            {"key": "customer_company", "label": "客户公司全称", "value": "某公司"}
+            {"key": "customer_company", "type": "text", "label": "客户公司全称", "value": "某公司"},
+            {"key": "deadline", "type": "datetime", "value": "2026-12-10 15:30"},
         ],
         "callback_member_id_format": "open_id",
     }

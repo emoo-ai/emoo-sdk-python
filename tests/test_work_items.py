@@ -2,8 +2,10 @@
 
 import json
 import time
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfoNotFoundError
 
 import httpx
 import pytest
@@ -46,6 +48,36 @@ def _body_of(route) -> dict[str, Any]:
 
 def _query_of(route) -> dict[str, str]:
     return dict(route.calls.last.request.url.params)
+
+
+@pytest.mark.parametrize("timed", [True, False])
+async def test_create_and_update_due_has_time(timed: bool) -> None:
+    due = datetime(2026, 12, 9, 16, tzinfo=timezone.utc)
+    fields = {"due_at": due.isoformat(), "due_has_time": timed}
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        create = router.post("/open-api/v1/work_item").respond(200, json=_envelope(fields))
+        update = router.put("/open-api/v1/work_item/1").respond(200, json=_envelope(fields))
+        created = await client.work_items.create("复核", due_at=due, due_has_time=timed)
+        assert _body_of(create) == {"content": "复核", "tag_id": None, **fields}
+        assert created["due_has_time"] is timed
+        updated = await client.work_items.update(1, due_at=due, due_has_time=timed)
+        assert _body_of(update) == fields
+        assert updated["due_has_time"] is timed
+
+
+async def test_due_inference_and_partial_update() -> None:
+    due = datetime(2026, 12, 10, 15, 30)
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        create = router.post("/open-api/v1/work_item").respond(200, json=_envelope({}))
+        update = router.put("/open-api/v1/work_item/1").respond(200, json=_envelope({}))
+        await client.work_items.create("复核", due_at=due)
+        assert _body_of(create) == {"content": "复核", "tag_id": None, "due_at": due.isoformat()}
+        await client.work_items.update(1, due_at=due)
+        assert _body_of(update) == {"due_at": due.isoformat()}
+        await client.work_items.update(1, status="done")
+        assert _body_of(update) == {"status": "done"}
+        await client.work_items.update(1, due_at=None)
+        assert _body_of(update) == {"due_at": None}
 
 
 # --------------------------------------------------------------------------
@@ -196,7 +228,20 @@ async def test_statistic_counts() -> None:
         assert isinstance(stat, WorkItemStatistic)
         assert stat.work_item_pending_count == 12
         assert stat.work_item_expire_in3_days_count == 5
+        assert stat.work_item_overdue_count is None
     await client.close()
+
+
+@pytest.mark.parametrize("overdue", [0, 1])
+async def test_statistic_keeps_overdue_count(overdue: int) -> None:
+    spec = json.loads(_SWAGGER.read_text(encoding="utf-8"))
+    response = spec["paths"]["/work_item/statistic"]["get"]["responses"]["200"]
+    example = response["content"]["application/json"]["example"]
+    example["data"]["work_item_overdue_count"] = overdue
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        router.get("/open-api/v1/work_item/statistic").respond(200, json=example)
+        stat = await client.work_items.statistic()
+        assert stat.work_item_overdue_count == overdue
 
 
 # --------------------------------------------------------------------------
@@ -231,8 +276,6 @@ async def test_send_minimal_body() -> None:
 
 @pytest.mark.asyncio
 async def test_send_group_ids_due_and_track() -> None:
-    import datetime as dt
-
     client = _client()
     with respx.mock(base_url=BASE_URL) as router:
         route = router.post("/open-api/v1/work_item/send").mock(
@@ -244,7 +287,7 @@ async def test_send_group_ids_due_and_track() -> None:
         await client.work_items.send(
             "内容",
             group_ids=[5, 6],
-            due_at=dt.date(2026, 12, 1),
+            due_at=date(2026, 12, 1),
             track_progress=True,
         )
 
@@ -272,19 +315,41 @@ async def test_send_rejects_empty_content() -> None:
     await client.close()
 
 
-@pytest.mark.asyncio
-async def test_send_rejects_datetime_due() -> None:
-    """due_at 是日期字段：datetime（date 的子类）显式拒绝，不静默截断。"""
-    import datetime as dt
-
-    client = _client()
-    with pytest.raises(ValueError, match="date"):
-        await client.work_items.send(
-            "内容",
-            recipient_open_ids=["ou_a"],
-            due_at=dt.datetime(2026, 12, 1, 10, 0),
+@pytest.mark.parametrize(("due", "expected"), [
+    ("2026-12-10", "2026-12-10"),
+    ("2026-12-10 15:30", "2026-12-10 15:30"),
+    (datetime(2026, 12, 10, 15, 30), "2026-12-10 15:30"),
+    (datetime(2026, 12, 9, 16, tzinfo=timezone.utc), "2026-12-10 00:00"),
+    # 上海曾使用夏令时，固定偏移量会把此例的日期算早一天。
+    (datetime(1990, 7, 1, 15, 30, tzinfo=timezone.utc), "1990-07-02 00:30"),
+])
+async def test_send_due_text(due, expected) -> None:
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/work_item/send").respond(
+            200, json=_envelope({"approval_id": "appr_1", "total": 1})
         )
-    await client.close()
+        await client.work_items.send("内容", recipient_open_ids=["ou_a"], due_at=due)
+        assert _body_of(route) == {
+            "content": "内容", "recipient_open_ids": ["ou_a"], "due_at": expected,
+        }
+
+
+async def test_send_without_timezone_database(monkeypatch) -> None:
+    def unavailable(key):
+        raise ZoneInfoNotFoundError(key)
+
+    monkeypatch.setattr("emoo.work_items.client.ZoneInfo", unavailable)
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/work_item/send").respond(
+            200, json=_envelope({"approval_id": "appr_1", "total": 1})
+        )
+        current = datetime(2026, 12, 9, 16, tzinfo=timezone.utc)
+        await client.work_items.send("内容", group_ids=[1], due_at=current)
+        assert _body_of(route)["due_at"] == "2026-12-10 00:00"
+        with pytest.raises(ValueError, match="tzdata"):
+            historical = datetime(1990, 7, 1, 15, tzinfo=timezone.utc)
+            await client.work_items.send("内容", group_ids=[1], due_at=historical)
+        assert route.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -308,6 +373,27 @@ async def test_send_recipient_not_found() -> None:
 # --------------------------------------------------------------------------
 # WorkItemsAPI.list_sent
 # --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("2026-12-10", date(2026, 12, 10)),
+    ("2026-12-10 15:30", datetime(2026, 12, 10, 15, 30)),
+    ("2026-12-10 00:00", datetime(2026, 12, 10)),
+    ("2026-12-10T00:00:00+00:00", datetime(2026, 12, 10, tzinfo=timezone.utc)),
+    (None, None),
+])
+async def test_sent_due_precision(raw, expected) -> None:
+    """旧版纯日期仍是 date，显式午夜必须保留为 datetime。"""
+    item = {"content": "内容", "due_at": raw}
+    page = {"total": 1, "page_size": 20, "current_page": 1, "total_pages": 1, "results": [item]}
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        router.get("/open-api/v1/work_item/sent").respond(200, json=_envelope(page))
+        router.get("/open-api/v1/work_item/sent/appr_1/recipients").respond(200, json=_envelope(item))
+        batch = (await client.work_items.list_sent()).results[0]
+        detail = await client.work_items.list_sent_recipients("appr_1")
+        for result in (batch, detail):
+            assert type(result.due_at) is type(expected)
+            assert result.due_at == expected
 
 
 @pytest.mark.asyncio

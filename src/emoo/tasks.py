@@ -38,12 +38,15 @@ class Todos:
 
     async def send(self, *, to: str, title: str, key: str, content: str = "",
                    link: str | None = None, source: str = "EMOO",
-                   due_at: datetime | None = None) -> PushResult:
+                   due_at: datetime | None = None,
+                   due_has_time: bool | None = None) -> PushResult:
+        """推送待办。due_at 和 due_has_time 的处理同 messages.push_normal。"""
         for name, value in (("to", to), ("title", title), ("key", key)):
             require_nonempty(value, field=name, fn="todos.send")
         return await self._messages.push_normal(
             emoo_user_id=to, content=title + ("\n\n" + content if content else ""),
             from_title=source, detail_link=link, thread_key=key, due_at=due_at,
+            due_has_time=due_has_time,
         )
 
     @staticmethod

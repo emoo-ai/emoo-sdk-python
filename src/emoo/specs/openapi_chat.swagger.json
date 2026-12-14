@@ -871,7 +871,7 @@
       "get": {
         "tags": ["对话能力"],
         "summary": "生成文件下载",
-        "description": "下载 generate_file 工具生成的文件。token 来自会话历史消息的 `results`（type=file 的 `file_token`），也可从工具调用详情（/chat/messages/{message_id}/tool-calls 的 result）取。文件服务端暂存 24h；过期或非本人一律 404，不区分原因。edit_office_file（按原格式修改附件）的产物也用这个接口下载，token 以 ver- 开头：暂存过期后按原件和修改记录重新生成，原件和会话还在就能下载；非本人仍是 404。",
+        "description": "下载 generate_file 工具生成的文件。token 来自会话历史消息的 `results`（type=file 的 `file_token`），也可从工具调用详情（/chat/messages/{message_id}/tool-calls 的 result）取。文件长期保留，会话还在就能下载；会话已删除、文件不存在或非本人一律 404，不区分原因。edit_office_file（按原格式修改附件）的产物也用这个接口下载，token 以 ver- 开头。",
         "operationId": "downloadGeneratedFile",
         "parameters": [
           { "name": "token", "in": "query", "required": true, "schema": { "type": "string" }, "description": "生成文件的下载 token" }
@@ -884,7 +884,7 @@
             }
           },
           "404": {
-            "description": "HTTP 404：token 过期、文件不存在或非本人（不区分原因）"
+            "description": "HTTP 404：会话已删除、文件不存在或非本人（不区分原因）"
           },
           "401": {
             "description": "认证失败（4084）",

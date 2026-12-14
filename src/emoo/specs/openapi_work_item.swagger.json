@@ -60,6 +60,7 @@
           "detail_link": { "type": "string", "nullable": true, "description": "推送项的详情链接（self 项为 null）" },
           "thread_key": { "type": "string", "nullable": true, "description": "推送方业务单据 id（如审批单号）；同 (workspace, user, thread_key) 只保留一条，`POST /message/status` 按它核销/复活（self 项为 null）" },
           "due_at": { "type": "string", "format": "date-time", "nullable": true, "description": "截止时间" },
+          "due_has_time": { "type": "boolean", "nullable": true, "description": "截止时间是否有具体时间：true=有具体时间，到点即逾期；false 或 null=只有日期，当天（Asia/Shanghai）过完才逾期。没有截止时间为 null" },
           "remind_at": { "type": "string", "format": "date-time", "nullable": true, "description": "稍后提醒时间" },
           "status": { "type": "string", "enum": ["pending", "done"], "description": "状态：pending=待处理；done=已完成（推送项勾选完成=清出我的列表，不回写源系统）" },
           "done_at": { "type": "string", "format": "date-time", "nullable": true, "description": "完成时间（未完成为 null）" },
@@ -83,6 +84,7 @@
         "properties": {
           "content": { "type": "string", "maxLength": 500, "description": "工作项内容（仅可创建 self 来源）" },
           "due_at": { "type": "string", "format": "date-time", "nullable": true, "description": "截止时间，可选" },
+          "due_has_time": { "type": "boolean", "nullable": true, "description": "截止时间是否有具体时间，可选。true=到点即逾期；false=只有日期，当天过完才逾期。不传按 Asia/Shanghai 推断：due_at 是 0 点整算只有日期，其余算有具体时间" },
           "tag_id": {
             "type": "integer",
             "minimum": 0,
@@ -97,6 +99,7 @@
         "properties": {
           "content": { "type": "string", "maxLength": 500, "description": "仅 self 来源可改" },
           "due_at": { "type": "string", "format": "date-time", "nullable": true, "description": "仅 self 来源可改。不传不修改；传 null 清空；传值更新" },
+          "due_has_time": { "type": "boolean", "nullable": true, "description": "随 due_at 一起生效（单独传不起作用）。true=到点即逾期；false=只有日期。不传按 Asia/Shanghai 推断：due_at 是 0 点整算只有日期，其余算有具体时间" },
           "tag_id": { "type": "integer", "minimum": 0, "nullable": true, "description": "不传或传 null=不修改；传 0=清空 Tag；传正整数=设置 Tag（Tag 必须属于当前用户）" },
           "status": {
             "type": "string",
@@ -236,6 +239,7 @@
               "content": { "type": "string", "description": "消息完整正文，支持普通文本或 Markdown；原文完整保存，不再截断为 500 字。首页折叠显示自动生成的纯文本预览，展开后按 Markdown 渲染。沿用 content 字段，无需增加正文或格式参数" },
               "thread_key": { "type": "string", "maxLength": 128, "description": "推送方业务单据 id（如审批单号）。同一 (workspace, user, thread_key) 只保留一条工作项，再推送刷新内容并浮回；不带则每次推送独立一条。需在工作区内全局唯一，多系统集成建议带系统前缀（如 oa:approval-8821）" },
               "due_at": { "type": "string", "format": "date-time", "nullable": true, "description": "截止时间，可选；带 thread_key 重推时会覆盖。ISO 8601：带偏移量按绝对时刻解析（`Z`=UTC、`+08:00`=北京时间），建议始终带偏移量；不带则按服务器时区（Asia/Shanghai）解释" },
+              "due_has_time": { "type": "boolean", "nullable": true, "description": "截止时间是否有具体时间，可选。true=有具体时间，到点即逾期，界面显示到分钟；false=只有日期，当天过完才逾期，界面只显示日期。不传按 Asia/Shanghai 推断：due_at 是 0 点整算只有日期，其余算有具体时间。带 thread_key 重推时随 due_at 一起覆盖" },
               "normal_message_info": { "$ref": "#/components/schemas/NormalMessageInfo" }
             },
             "required": ["message_type", "normal_message_info"]
@@ -249,6 +253,7 @@
               "content": { "type": "string", "description": "待办摘要，支持普通文本或 Markdown（普通 agent 推送时同时也是会话消息正文，完整原文保存在工作项和 chat 表；列表显示自动生成的纯文本预览，最多 500 字，展开显示完整 Markdown）。带 approval_request 时可省，省了用卡的 summary 当摘要" },
               "thread_key": { "type": "string", "maxLength": 128, "description": "推送方业务单据 id。同一 (workspace, user, thread_key) 只保留一条工作项，再推送刷新内容并浮回；不带则每次推送独立一条。需在工作区内全局唯一，多系统集成建议带系统前缀" },
               "due_at": { "type": "string", "format": "date-time", "nullable": true, "description": "截止时间，可选；带 thread_key 重推时会覆盖。ISO 8601：带偏移量按绝对时刻解析（`Z`=UTC、`+08:00`=北京时间），建议始终带偏移量；不带则按服务器时区（Asia/Shanghai）解释" },
+              "due_has_time": { "type": "boolean", "nullable": true, "description": "截止时间是否有具体时间，可选。true=有具体时间，到点即逾期，界面显示到分钟；false=只有日期，当天过完才逾期，界面只显示日期。不传按 Asia/Shanghai 推断：due_at 是 0 点整算只有日期，其余算有具体时间。带 thread_key 重推时随 due_at 一起覆盖" },
               "agent_message_info": { "$ref": "#/components/schemas/AgentMessageInfo" },
               "approval_request": {
                 "type": "object",
@@ -596,8 +601,9 @@
             "properties": {
               "work_item_pending_count": { "type": "integer", "description": "待处理数" },
               "work_item_unread_count": { "type": "integer", "description": "未读数" },
-              "work_item_expire_today_count": { "type": "integer", "description": "今日到期" },
-              "work_item_expire_in3_days_count": { "type": "integer", "description": "3 天内到期" },
+              "work_item_overdue_count": { "type": "integer", "description": "已逾期：有具体时间的过了那一刻算逾期，只有日期的过了当天才算" },
+              "work_item_expire_today_count": { "type": "integer", "description": "今日到期，不含已逾期的" },
+              "work_item_expire_in3_days_count": { "type": "integer", "description": "3 天内到期：明天到大后天，不含今天" },
               "work_item_done_count": { "type": "integer", "description": "已完成数" }
             }
           }
@@ -610,7 +616,7 @@
           "recipient_open_ids": { "type": "array", "items": { "type": "string" }, "description": "收件人 open_id 列表（与 Emoo-User-Id 同口径）" },
           "group_ids": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "用户组 id 列表（/ws-groups 体系）" },
           "content": { "type": "string", "maxLength": 2000, "description": "正文" },
-          "due_at": { "type": "string", "format": "date", "nullable": true, "description": "截止日 YYYY-MM-DD" },
+          "due_at": { "type": "string", "nullable": true, "description": "截止时间：`YYYY-MM-DD`（只有日期，当天过完才逾期）或 `YYYY-MM-DD HH:MM`（有具体时间，到点即逾期），按 Asia/Shanghai 解读", "example": "2026-12-10 15:30" },
           "track_progress": { "type": "boolean", "default": false, "description": "true 时为发送人创建回执追踪待办" }
         },
         "required": ["content"]
@@ -637,7 +643,7 @@
           "title": { "type": "string", "description": "标题（60 字截断）" },
           "content": { "type": "string", "nullable": true, "description": "正文全文" },
           "sent_at": { "type": "string", "format": "date-time" },
-          "due_at": { "type": "string", "format": "date", "nullable": true },
+          "due_at": { "type": "string", "nullable": true, "description": "发送时设置的截止时间：`YYYY-MM-DD`，带具体时间的为 `YYYY-MM-DD HH:MM`（Asia/Shanghai）" },
           "withdrawn": { "type": "boolean", "description": "已撤回" },
           "withdrawn_by_admin": { "type": "boolean", "description": "撤回由工作区管理员代撤" },
           "track_item_id": { "type": "integer", "nullable": true, "description": "发送人追踪待办 id；null=未跟进" },
@@ -699,7 +705,7 @@
             "type": "object",
             "properties": {
               "content": { "type": "string", "description": "批次正文全文" },
-              "due_at": { "type": "string", "format": "date", "nullable": true },
+              "due_at": { "type": "string", "nullable": true, "description": "截止时间：`YYYY-MM-DD`，带具体时间的为 `YYYY-MM-DD HH:MM`（Asia/Shanghai）" },
               "withdrawn": { "type": "boolean" },
               "withdrawn_by_admin": { "type": "boolean" },
               "track_item_id": { "type": "integer", "nullable": true },
@@ -1656,7 +1662,7 @@
       "get": {
         "tags": ["工作项/个人管理"],
         "summary": "首页待办统计",
-        "description": "返回当前用户待办的分组计数（外皮首页待办区角标/分组 tab 数据源）。",
+        "description": "返回当前用户待办的分组计数（外皮首页待办区角标/分组 tab 数据源）。已逾期、今日到期、3 天内到期三个数互不重叠，和站内首页一致。",
         "operationId": "getWorkItemStatistic",
         "responses": {
           "200": {
@@ -1664,7 +1670,7 @@
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/StatisticResponse" },
-                "example": { "code": 200, "message": "success", "data": { "work_item_pending_count": 12, "work_item_unread_count": 3, "work_item_expire_today_count": 2, "work_item_expire_in3_days_count": 5, "work_item_done_count": 40 } }
+                "example": { "code": 200, "message": "success", "data": { "work_item_pending_count": 12, "work_item_unread_count": 3, "work_item_overdue_count": 1, "work_item_expire_today_count": 2, "work_item_expire_in3_days_count": 5, "work_item_done_count": 40 } }
               }
             }
           },
