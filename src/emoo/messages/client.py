@@ -69,13 +69,16 @@ def _apply_common(
     thread_key: str | None,
     due_at: datetime | None,
     fn: str,
+    due_has_time: bool | None = None,
 ) -> None:
-    """thread_key / due_at 可选字段落 body（v2.1.0 新增，两个 push 方法共用）。"""
+    """thread_key / due_at / due_has_time 可选字段落 body（两个 push 方法共用）。"""
     if thread_key is not None:
         require_nonempty(thread_key, field="thread_key", fn=fn)
         body["thread_key"] = thread_key
     if due_at is not None:
         body["due_at"] = _fmt_due(due_at)
+    if due_has_time is not None:
+        body["due_has_time"] = due_has_time
 
 
 def _content_or_files(
@@ -128,6 +131,7 @@ class MessagesAPI:
         emoo_user_id: str | None = None,
         thread_key: str | None = None,
         due_at: datetime | None = None,
+        due_has_time: bool | None = None,
         files: Sequence[FileDelivery | Mapping[str, Any]] | None = None,
     ) -> PushResult:
         """POST /message (message_type=normal) — 推送普通消息。
@@ -167,7 +171,8 @@ class MessagesAPI:
         if emoo_user_id is not None:
             body["emoo_user_id"] = emoo_user_id
         _apply_common(
-            body, thread_key=thread_key, due_at=due_at, fn="MessagesAPI.push_normal"
+            body, thread_key=thread_key, due_at=due_at, due_has_time=due_has_time,
+            fn="MessagesAPI.push_normal",
         )
         raw = await self._request("POST", _MESSAGE_PATH, json=body)
         return PushResult.model_validate(raw)
@@ -241,6 +246,7 @@ class MessagesAPI:
         emoo_user_id: str | None = None,
         thread_key: str | None = None,
         due_at: datetime | None = None,
+        due_has_time: bool | None = None,
         files: Sequence[FileDelivery | Mapping[str, Any]] | None = None,
         approval_request: Mapping[str, Any] | None = None,
     ) -> PushResult:
@@ -317,7 +323,8 @@ class MessagesAPI:
         if emoo_user_id is not None:
             body["emoo_user_id"] = emoo_user_id
         _apply_common(
-            body, thread_key=thread_key, due_at=due_at, fn="MessagesAPI.push_agent"
+            body, thread_key=thread_key, due_at=due_at, due_has_time=due_has_time,
+            fn="MessagesAPI.push_agent",
         )
         raw = await self._request("POST", _MESSAGE_PATH, json=body)
         return PushResult.model_validate(raw)

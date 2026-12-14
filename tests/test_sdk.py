@@ -211,7 +211,7 @@ def test_skill_targets(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("operation,invoke,payload", [
     ("createWorkItem", lambda u: u.work_items.create("复核", tag_id=2),
-     {"content": "复核", "tag_id": 2, "due_at": None}),
+     {"content": "复核", "tag_id": 2, "due_at": None, "due_has_time": None}),
     ("listWorkItems", lambda u: u.work_items.list(scope="pending"), {"scope": "pending"}),
     ("updateWorkItem", lambda u: u.work_items.update(1, due_at=None), {"due_at": None}),
     ("deleteWorkItem", lambda u: u.work_items.delete(1), None),

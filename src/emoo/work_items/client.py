@@ -67,9 +67,13 @@ class WorkItemsAPI:
         self._request = request_fn
 
     async def create(self, content: str, *, due_at: datetime | None = None,
-                     tag_id: int | None = None) -> dict:
+                     tag_id: int | None = None, due_has_time: bool | None = None) -> dict:
+        """due_has_time：截止时间是否带具体时刻。True=到点即逾期，False=只有日期、
+        当天过完才逾期；None（默认）由服务端按 Asia/Shanghai 推断（due_at 为 0 点整
+        算只有日期，其余算有具体时间）。"""
         return await self._request("POST", _WORK_ITEM_PATH, json={
             "content": content, "due_at": due_at.isoformat() if due_at else None, "tag_id": tag_id,
+            "due_has_time": due_has_time,
         })
 
     async def list(self, **filters: Any) -> dict:

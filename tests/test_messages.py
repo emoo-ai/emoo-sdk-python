@@ -436,6 +436,34 @@ async def test_push_normal_with_thread_key_and_due_at() -> None:
 
 
 @pytest.mark.asyncio
+async def test_push_normal_due_has_time() -> None:
+    """due_has_time 传了才进 body；不传交给服务端按 Asia/Shanghai 推断。"""
+    client = _client()
+    with respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/message").mock(
+            return_value=httpx.Response(
+                200,
+                json=_envelope(
+                    {"item_id": 1004, "chat_id": None, "chat_message_id": None}
+                ),
+            )
+        )
+        await client.messages.push_normal(
+            content="今天内交", from_title="OA 系统",
+            due_at=datetime(2026, 9, 10, 10, 0, tzinfo=timezone.utc),
+            due_has_time=False,
+        )
+        assert _body_of(route)["due_has_time"] is False
+
+        await client.messages.push_normal(
+            content="今天内交", from_title="OA 系统",
+            due_at=datetime(2026, 9, 10, 10, 0, tzinfo=timezone.utc),
+        )
+        assert "due_has_time" not in _body_of(route)
+    await client.close()
+
+
+@pytest.mark.asyncio
 async def test_push_agent_with_thread_key_and_naive_due_at() -> None:
     """agent 支路同样支持 thread_key/due_at；朴素 due_at 按 UTC 解释。"""
     client = _client()
