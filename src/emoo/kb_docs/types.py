@@ -19,10 +19,10 @@ __all__ = [
 
 
 class KbFileExtra(BaseModel):
-    """文件元信息（白名单字段，登记时回显）。"""
+    """服务端返回的文件元信息。旧文档缺少的字段为 None，零字节文件保留 0。"""
 
-    file_name: str
-    file_size: int
+    file_name: str | None = None
+    file_size: int | None = None
     mime_type: str | None = None
 
 

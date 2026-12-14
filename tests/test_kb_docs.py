@@ -1,16 +1,18 @@
-"""Tests for emoo.kb_docs (register / delete / permission)."""
+"""Tests for emoo.kb_docs (register / replace / update / delete / permission)."""
 
-from typing import Any
+from typing import Any, get_type_hints
 
 import httpx
 import pytest
 import respx
+from pydantic import TypeAdapter
 
 from emoo import EmooError
 from emoo.kb_docs import (
     AudienceType,
     DocPermissionAudience,
     DocPermissionSetting,
+    DocsAPI,
     KbFileDoc,
 )
 from tests.helpers import (
@@ -186,8 +188,9 @@ async def test_replace_file_keeps_doc_identity() -> None:
             "mime_type": "application/pdf",
         }
         assert isinstance(doc, KbFileDoc)
-        # 本接口存在的意义：换的是源文件，不是文档
+        assert doc.id == 101
         assert doc.doc_key == "dk_xxx"
+        assert doc.folder_id == 5
         assert doc.file_key == "fk_xxx2"
         assert doc.extra is not None
         assert doc.extra.file_size == 204800
@@ -195,46 +198,81 @@ async def test_replace_file_keeps_doc_identity() -> None:
 
 
 @pytest.mark.asyncio
-async def test_replace_file_omits_unset_mime_type() -> None:
-    client = make_emoo()
-    with respx.mock(base_url=BASE_URL) as router:
-        route = router.put("/open-api/v1/data/kb-file/dk_xxx/file").mock(
-            return_value=httpx.Response(200, json=envelope(_doc_payload()))
+async def test_replace_same_file_with_incomplete_metadata() -> None:
+    """相同 file_key 的响应可能仍是旧文档的元数据。"""
+    async with make_emoo() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/data/kb-file/dk_xxx/file").respond(
+            200, json=envelope(_doc_payload(extra={"file_name": "report.pdf", "file_size": None}))
         )
-        await client.kb_docs.replace_file(
-            doc_key="dk_xxx", file_key="fk_xxx2", file_name="report.pdf", file_size=1
+        doc = await client.kb_docs.replace_file(
+            doc_key="dk_xxx", file_key="fk_xxx1", file_name="report.pdf", file_size=1
         )
-
         assert body_of(route) == {
-            "file_key": "fk_xxx2",
+            "file_key": "fk_xxx1",
             "file_name": "report.pdf",
             "file_size": 1,
         }
-    await client.close()
+        assert doc.extra is not None and doc.extra.file_size is None
+        assert route.call_count == 1
 
 
 @pytest.mark.asyncio
-async def test_replace_file_without_edit_permission_raises() -> None:
-    """4042 = 既不是上传者本人，也没有文档编辑权。"""
-    client = make_emoo()
-    with respx.mock(base_url=BASE_URL) as router:
-        router.put("/open-api/v1/data/kb-file/dk_xxx/file").mock(
-            return_value=httpx.Response(
-                200,
-                json={"code": 4042, "message": "permission_denied", "data": None},
-            )
+@pytest.mark.parametrize(("code", "message"), [(4041, "file_not_found"), (4042, "permission_denied")])
+async def test_replace_file_business_error(code, message) -> None:
+    async with make_emoo() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/data/kb-file/dk_xxx/file").respond(
+            200, json={"code": code, "message": message, "data": None}
         )
         with pytest.raises(EmooError) as exc:
             await client.kb_docs.replace_file(
                 doc_key="dk_xxx", file_key="fk_xxx2", file_name="a.pdf", file_size=1
             )
-        assert exc.value.code == 4042
-    await client.close()
+        assert exc.value.code == code
+        assert route.call_count == 1
 
 
 # --------------------------------------------------------------------------
 # DocsAPI.update
 # --------------------------------------------------------------------------
+
+
+def test_update_folder_id_annotation() -> None:
+    adapter = TypeAdapter(get_type_hints(DocsAPI.update)["folder_id"])
+    assert adapter.validate_python(None) is None
+    assert adapter.validate_python(9) == 9
+
+
+@pytest.mark.parametrize(("extra", "name", "size"), [
+    ({}, None, None),
+    ({"file_name": "old.pdf"}, "old.pdf", None),
+    ({"file_name": None, "file_size": 0}, None, 0),
+])
+async def test_update_title_and_folder_with_legacy_metadata(extra, name, size) -> None:
+    async with make_emoo() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/data/kb-file/dk_xxx").respond(
+            200, json=envelope(_doc_payload(title="报告", folder_id=9, extra=extra))
+        )
+        doc = await client.kb_docs.update(doc_key="dk_xxx", title="报告", folder_id=9)
+        assert body_of(route) == {"title": "报告", "folder_id": 9}
+        assert doc.title == "报告" and doc.folder_id == 9
+        assert doc.extra is not None
+        assert (doc.extra.file_name, doc.extra.file_size) == (name, size)
+        assert route.call_count == 1
+
+
+@pytest.mark.parametrize(("code", "message"), [
+    (4012, "data_not_found"), (4205, "base_folder_not_found"), (4042, "permission_denied"),
+])
+async def test_update_folder_business_error(code, message) -> None:
+    async with make_emoo() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/data/kb-file/dk_xxx").respond(
+            200, json={"code": code, "message": message, "data": {"folder_id": 9}}
+        )
+        with pytest.raises(EmooError) as exc:
+            await client.kb_docs.update(doc_key="dk_xxx", folder_id=9)
+        assert exc.value.code == code
+        assert exc.value.data == {"folder_id": 9}
+        assert route.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -287,11 +325,10 @@ async def test_update_move_to_root_sends_explicit_null() -> None:
 
 @pytest.mark.asyncio
 async def test_update_requires_at_least_one_field() -> None:
-    """两项都不传在本地就拦掉，不浪费一次请求（不挂任何 mock，发出去就会连不上）。"""
-    client = make_emoo()
-    with pytest.raises(ValueError):
-        await client.kb_docs.update(doc_key="dk_xxx")
-    await client.close()
+    async with make_emoo() as client, respx.mock(base_url=BASE_URL) as router:
+        with pytest.raises(ValueError):
+            await client.kb_docs.update(doc_key="dk_xxx")
+        assert not router.calls
 
 
 # --------------------------------------------------------------------------

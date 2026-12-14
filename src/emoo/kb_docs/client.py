@@ -4,10 +4,8 @@
 的 `file_key`）登记为知识库文档，出现在知识库应用的 folder 里、可被用户浏览；
 配套换源文件、改名/移动、软删除与读/设权限。
 
-- 登记的扩展名白名单：pdf/docx/doc/pptx/xlsx/xls/csv/txt/md/markdown/html/
-  htm/json/xml/jpg/jpeg/png/gif/bmp（`file_name` 的扩展名决定校验）
-- 门禁：建档 / 删除只要工作区成员；权限读/写限 workspace 超管
-  （非超管 → 4042 permission_denied）
+建档与替换源文件都需要已确认上传的 file_key。服务端按上传记录校验
+文件格式与大小。改名、移动与替换需要用户身份，具体权限由服务端检查。
 """
 
 from typing import Any
@@ -19,7 +17,7 @@ __all__ = ["DocsAPI"]
 
 
 class DocsAPI:
-    """`/open-api/v1/data/kb-file*` 相关端点（登记 / 删除 / 读设权限）。"""
+    """知识库文件的登记、替换、改名、移动、删除与权限管理。"""
 
     def __init__(self, request_fn) -> None:
         # `request_fn` 是 Emoo._request 的 bound method — 共享底层 httpx + token + Emoo-User-Id 注入。
@@ -37,9 +35,9 @@ class DocsAPI:
     ) -> KbFileDoc:
         """POST /data/kb-file — 把已上传文件登记为知识库文档。
 
-        `file_key` 必须已 confirm（未确认上传 → 4041）。`file_name` 的扩展名
-        决定白名单校验（不在白名单 → 4015，data 带 `ext`）；图片单文件
-        >20MB → 4035。`folder_id` None/不传 = 根目录（folder 必须属于当前
+        `file_key` 必须已 confirm（未确认上传 → 4041）。文件格式不支持时
+        返回 4015，超过知识库建档上限时返回 4035。
+        `folder_id` None/不传 = 根目录（folder 必须属于当前
         应用，否则 4012）。`title` 缺省 = file_name。
         """
         body: dict[str, Any] = {
@@ -70,18 +68,14 @@ class DocsAPI:
         file_size: int,
         mime_type: str | None = None,
     ) -> KbFileDoc:
-        """PUT /data/kb-file/{doc_key}/file — 给已建档的文件换源文件。
+        """替换已建档文档的源文件，保留 doc_key、目录、权限和创建者。
 
-        本地文件改动后的增量更新入口：`doc_key` / 所在 folder / 权限 / 创建者
-        全部不变，正文按新文件重新解析。相比「删旧建新」，站内链接、对话引用、
-        单独配置过的文档权限都不会断。
+        传入已确认上传的 file_key、原始文件名和字节数。换成新文件后
+        服务端重新解析正文。展示名与原文件名相同时，展示名跟随新文件名。
+        同一 file_key 重复提交时，服务端可直接返回原文档。
 
-        `file_key` 同样来自 `kb_files` 的 upload-credentials → confirm 链路，
-        未确认上传 → 4041。扩展名不在白名单 → 4015；超过建档上限 → 4035；
-        `doc_key` 不存在、不属于当前应用或不是文件型文档 → 4012。
-        门禁：上传者本人 ∨ 文档编辑权（含文件夹继承），无编辑权 → 4042。
-
-        展示名在站内被人工改过的会保留，没改过的跟随新文件名。
+        需要上传者本人或有编辑权的用户。文件未确认上传时返回 4041，
+        文档不存在或不属于当前应用时返回 4012，无权编辑时返回 4042。
         """
         body: dict[str, Any] = {
             "file_key": file_key,
@@ -100,19 +94,13 @@ class DocsAPI:
         *,
         doc_key: str,
         title: str | None = None,
-        folder_id: int | None | type[UNSET] = UNSET,
+        folder_id: int | None = UNSET,
     ) -> KbFileDoc:
-        """PUT /data/kb-file/{doc_key} — 改展示名 / 移动 folder，`doc_key` 不变。
+        """改展示名或移动文档，保留 doc_key。未传任何变更时本地抛出 ValueError。
 
-        `title` 和 `folder_id` 至少传一项（都不传 → 400）。
-
-        `folder_id` 三态（swagger 的 PATCH 语义）：
-        - 不传（默认 UNSET）= 不改
-        - None = 移到根目录
-        - int = 移到目标 folder（不属于当前应用 → 4012）
-
-        门禁：改名 = 上传者本人 ∨ 文档编辑权；移动还要校验目标 folder 的新建权
-        （移到根按工作区「知识库创建」开关）。不满足 → 4042。
+        仅改名时省略 folder_id。传 None 移到根目录，传正整数移到对应目录。
+        移动时还需在目标位置有新建权限。权限不足时返回 4042，
+        文档或目标目录不存在时可能返回 4012 或 4205。
         """
         if title is None and folder_id is UNSET:
             raise ValueError(
@@ -122,7 +110,6 @@ class DocsAPI:
         if title is not None:
             body["title"] = title
         if folder_id is not UNSET:
-            # None 也要显式发出去（= 移到根）
             body["folder_id"] = folder_id
         raw = await self._request(
             "PUT", f"/open-api/v1/data/kb-file/{segment(doc_key)}", json=body
