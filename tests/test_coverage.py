@@ -32,6 +32,24 @@ def test_all_operation_descriptions_include_inherited_parameters_and_resolve_ref
             if "$ref" in required:
                 assert lookup(spec, required["$ref"]) == lookup(doc, required["$ref"])
 
+        expected_schemes = {
+            scheme: doc["components"]["securitySchemes"][scheme]
+            for requirement in op.get("security", [])
+            for scheme in requirement
+        }
+        assert spec["components"].get("securitySchemes", {}) == expected_schemes, name
+
+
+def test_search_security_scheme_is_isolated():
+    spec = describe("searchDocs")
+    assert spec["operation"]["security"] == [{"BearerAuth": []}]
+    bearer = spec["components"]["securitySchemes"]["BearerAuth"]
+    assert bearer["type"] == "http" and bearer["scheme"] == "bearer"
+
+    bearer["scheme"] = "changed"
+    assert describe("searchDocs")["components"]["securitySchemes"]["BearerAuth"]["scheme"] == "bearer"
+    assert "securitySchemes" not in describe("aggregateData")["components"]
+
 
 async def test_folder_permissions_and_shortcut_icons_round_trip():
     async with Emoo(BASE_URL, api_key="emoo_fixed") as api, respx.mock(base_url=BASE_URL + "/open-api/v1") as r:
