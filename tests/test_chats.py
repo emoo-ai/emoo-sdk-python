@@ -2,7 +2,9 @@
 
 import time
 import json
+from contextlib import aclosing
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -15,6 +17,7 @@ from emoo.chats import (
     ChatListResult,
     ChatMessageResult,
     ChatStreamEvent,
+    ChatsAPI,
 )
 
 BASE_URL = "https://emoo.test"
@@ -459,6 +462,31 @@ async def test_stream_message_multiline_data_joined() -> None:
 
 
 @pytest.mark.asyncio
+async def test_stream_message_removes_only_one_optional_space() -> None:
+    body = (
+        "event: token\n"
+        "data:     if ready:  \n"
+        "data:\n"
+        "data\n"
+        "data:\treturn 1\n"
+        "data:  \n"
+        "data:\n\n"
+        'data:   {"token": " next"}\n\n'
+        'event: token\ndata:  {"token": "raw"}'
+    )
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        router.post("/open-api/v1/chat/messages").respond(
+            200, headers={"content-type": "text/event-stream"}, text=body,
+        )
+        events = [e async for e in client.chats.stream_message(query="x")]
+    assert [(e.event, e.data) for e in events] == [
+        ("token", "    if ready:  \n\n\n\treturn 1\n \n"),
+        ("token", " next"),
+        ("token", ' {"token": "raw"}'),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_stream_message_ignores_comments() -> None:
     """以 `:` 开头的注释行忽略；data: 冒号后无空格也能解析。"""
     client = _client()
@@ -517,7 +545,7 @@ async def test_stream_message_json_error_before_stream() -> None:
                 json={
                     "code": 4044,
                     "message": "chat_message_query_required",
-                    "data": None,
+                    "data": {"field": "query"},
                 },
             )
         )
@@ -526,7 +554,38 @@ async def test_stream_message_json_error_before_stream() -> None:
                 pass
         assert exc.value.code == 4044
         assert exc.value.message == "chat_message_query_required"
+        assert exc.value.status_code == 200
+        assert exc.value.data == {"field": "query"}
     await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("download", [False, True])
+async def test_chat_json_read_failure_closes_response(download) -> None:
+    async def interrupted():
+        yield b'{"code":'
+        raise httpx.ReadError("interrupted")
+
+    response = httpx.Response(200, headers={"Content-Type": "application/json"},
+                              content=interrupted())
+    chats = ChatsAPI(None, AsyncMock(return_value=response))
+    with pytest.raises(httpx.ReadError):
+        if download:
+            await chats.download_generated_file("tok_test")
+        else:
+            await anext(chats.stream_message(query="x"))
+    assert response.is_closed
+
+
+@pytest.mark.asyncio
+async def test_stream_message_early_close_releases_response() -> None:
+    response = httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                              stream=httpx.ByteStream(b"data: first\n\ndata: second\n\n"))
+    chats = ChatsAPI(None, AsyncMock(return_value=response))
+    async with aclosing(chats.stream_message(query="x")) as events:
+        assert (await anext(events)).data == "first"
+        assert not response.is_closed
+    assert response.is_closed
 
 
 @pytest.mark.asyncio
@@ -1320,13 +1379,16 @@ async def test_download_generated_file_json_envelope_raises() -> None:
                 json={
                     "code": 4012,
                     "message": "data_not_found",
-                    "data": None,
+                    "data": [],
                 },
             )
         )
         with pytest.raises(EmooError) as exc:
             await client.chats.download_generated_file("tok_4")
         assert exc.value.code == 4012
+        assert exc.value.message == "data_not_found"
+        assert exc.value.status_code == 200
+        assert exc.value.data == []
     await client.close()
 
 
