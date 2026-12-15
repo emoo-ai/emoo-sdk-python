@@ -5,27 +5,26 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from zipfile import ZipFile, ZIP_DEFLATED
 
 import httpx
 
 from . import Emoo, EmooError, __version__, describe, operations
+from ._workbuddy import write_skill
 
 
 def install(target: str) -> Path:
-    source = Path(__file__).with_name("SKILL.md").read_bytes()
     if target == "workbuddy":
         path = Path("emoo-sdk.zip")
-        with ZipFile(path, "x", ZIP_DEFLATED) as archive:
-            archive.writestr("emoo-sdk/SKILL.md", source)
-    else:
-        root = ".agents" if target == "codex" else ".claude"
-        path = Path(root, "skills/emoo-sdk/SKILL.md")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists() and path.read_bytes() == source:
-            return path
-        with path.open("xb") as dest:
-            dest.write(source)
+        write_skill(Path(__file__).parent, __version__, path)
+        return path
+    source = Path(__file__).with_name("SKILL.md").read_bytes()
+    root = ".agents" if target == "codex" else ".claude"
+    path = Path(root, "skills/emoo-sdk/SKILL.md")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.read_bytes() == source:
+        return path
+    with path.open("xb") as dest:
+        dest.write(source)
     return path
 
 

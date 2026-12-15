@@ -2,21 +2,21 @@
 
 用 Python 接入 EMOO 企业搜索、知识库、Base、待办、对话和单点登录。
 
-## 在 WorkBuddy 里试一次企业搜索
+## 在 WorkBuddy 里试一次 EMOO 搜索
 
-无需预装 SDK、另装命令行工具或提供密钥。
+试用无需公司账号或密钥。WorkBuddy 会用 Python 3.11 或以上版本准备项目环境。首次安装依赖可能需要联网，搜索演示使用本地虚构资料。
 
-1. 从 [GitHub 最新 Release](https://github.com/emoo-ai/emoo-sdk-python/releases/latest) 下载 [`emoo-sdk-skill.zip`](https://github.com/emoo-ai/emoo-sdk-python/releases/latest/download/emoo-sdk-skill.zip)，不要选 `Source code`。
-2. 在 WorkBuddy 打开 **技能 → 添加技能 → 上传技能**，直接选择下载的 ZIP，无需解压。
-3. 新建任务，打开一个空文件夹，直接说一句话。
+1. 在 WorkBuddy 的 **专家·技能·连接器 → 技能** 中找 **EMOO 开发助手**（`emoo-sdk`），已安装可跳过。找不到时，下载 [最新正式版技能 ZIP](https://github.com/emoo-ai/emoo-sdk-python/releases/latest/download/emoo-sdk-skill.zip)，在 **添加技能 → 上传技能** 中选择原 ZIP。
+2. 打开 **已安装 → EMOO 开发助手 → 去试试**（旧版显示为 `emoo-sdk`）。在输入框下方点 **选择分组 → 选择本地文件夹**，选一个空文件夹。
+3. 直接说你想做什么。例如下面这句话。
 
-> 帮我做个用 EMOO 查公司报销制度的小工具，用模拟数据演示一下查到了、没查到和没有搜索权限时会看到什么，不要读取密钥或连接真实工作区。
+> 我想给自己的小工具加个 EMOO 搜索。帮我用假资料试着查一下出差规定，再看看没搜到和没权限有什么区别。
 
-预期 WorkBuddy 会在这个文件夹里安装依赖、生成并运行 Python 示例。你应该能看到模拟的报销制度、没有可见结果的提示，以及搜索被拒的提示。如果最后一项显示「身份无效」，请让它单独演示已登录但无搜索权限的情况。
+使用 0.1.7 或更高版本的技能，成功时你会看到模拟的出差规定和不同情况的提示。接着说「换成查年假」就能再试一次。如果只生成了一个静态网页，请检查是否启用了 `emoo-sdk`，再从技能详情点「去试试」。在已启用的情况下，也可以在新任务中直接描述需求。
 
-**找不到技能？** 在技能市场搜不到时，按上面的步骤上传 ZIP。已上传却没生效时，在已安装列表里确认 `emoo-sdk` 已启用，再新建任务并说「请使用 emoo-sdk 技能」。
+**升级本地 ZIP**　如果 WorkBuddy 提示重名，先确认原技能来源，备份自己的改动。仅在确认旧版可以移除后，从 **已安装 → 旧版技能 → … → 卸载** 移除旧版，再导入新 ZIP 并新建任务。升级 Python 包不会替换 WorkBuddy 中的技能。
 
-接入真实工作区时，由可信后端保管凭证。不要把密钥发到对话里或写进示例代码。
+真实接入时由可信后端保管凭证。不要把密钥发到对话里或写进示例代码。
 
 ## 用 Codex 或 Python 开始
 
@@ -119,7 +119,7 @@ asyncio.run(main())
 | --- | --- | --- |
 | Codex | `python -m emoo skill codex` | 写入项目 .agents/skills/emoo-sdk |
 | Claude Code | `python -m emoo skill claude` | 写入项目 .claude/skills/emoo-sdk |
-| WorkBuddy | `python -m emoo skill workbuddy` | 本地生成 `emoo-sdk.zip`，与同版 Release 的 `emoo-sdk-skill.zip` 共用一份技能说明 |
+| WorkBuddy | `python -m emoo skill workbuddy` | 本地生成 `emoo-sdk.zip`，与同版 Release 的 `emoo-sdk-skill.zip` 包含同一份技能指引与可运行的搜索示例 |
 
 升级时若已有不同内容，先检查本地修改，移走旧副本后再生成。也可以直接让助手执行 `python -m emoo schema` 查询当前版本支持的操作。
 
