@@ -1,0 +1,14 @@
+{
+  "name": "emoo-ai",
+  "owner": {
+    "name": "EMOO"
+  },
+  "plugins": [
+    {
+      "name": "emoo-sdk",
+      "source": "./plugins/emoo-sdk",
+      "description": "Build and test EMOO search in Python using fictional documents, then check the installed SDK before integrating with your app."
+    }
+  ],
+  "description": "EMOO AI developer tools for Python applications"
+}

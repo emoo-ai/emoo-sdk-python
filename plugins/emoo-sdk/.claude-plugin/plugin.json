@@ -1,0 +1,19 @@
+{
+  "name": "emoo-sdk",
+  "version": "0.1.8",
+  "description": "Build and test EMOO search in Python using fictional documents, then check the installed SDK before integrating with your app.",
+  "author": {
+    "name": "EMOO"
+  },
+  "homepage": "https://github.com/emoo-ai/emoo-sdk-python",
+  "repository": "https://github.com/emoo-ai/emoo-sdk-python",
+  "license": "MIT",
+  "keywords": [
+    "emoo",
+    "python",
+    "search",
+    "sdk"
+  ],
+  "displayName": "EMOO AI 开发助手",
+  "icon": "./assets/emoo.png"
+}

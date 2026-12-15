@@ -42,3 +42,18 @@ GitHub Release 和 PyPI 分两次手动发布。先检查正式 Release，确认
 1. 用新任务验证「给我的应用加 EMOO 搜索，先用假资料查出差规定」，检查是否加载技能、创建项目独立环境、运行随包示例，并用「换成年假」确认结果变化。另测「仅画一个 EMOO 搜索框，不接入、不安装」，确认没有安装依赖。再从「去试试」验证显式使用。将自动选择和手动选择分别记录。
 2. 确认 GitHub 和 PyPI 均已发布同一版本。通过 [WorkBuddy 开放平台](https://open.workbuddy.cn/docs/skill) 的已认证发布主体提交技能审核，核对名称、版本、作者及免费选项。说明所需的 Python 版本、依赖安装、演示使用虚构资料和真实接入授权条件。不要上传账号数据或密钥。
 3. GitHub 发布和 WorkBuddy 上架分别进行。平台审核发布后，用未装过该技能的客户端验证能搜到、能安装、能跑通，再把核实过的技能详情链接放在产品帮助和 README 中。更新时另外测试已装旧版本的用户，不假定平台会自动升级。
+
+## Codex 和 Claude Code 插件
+
+三个平台都使用「EMOO AI 开发助手」和官网的紫色图标。图标来自 [EMOO AI 官网](https://emooai.com/emoo-logo.png?v=transparent)，导出为 512×512 透明 PNG，品牌色为 `#7429EC`。Codex 和 Claude Code 共用 `plugins/emoo-sdk/assets/emoo.png`。WorkBuddy 的展示名由 `src/emoo/WORKBUDDY.md` 提供，头像在原技能的发布表单中单独上传同一个 PNG。仓库合并不会更新已提交或已发布的市场版本。
+
+两个仓库市场指向同一个 `plugins/emoo-sdk`。插件随 Git 分发，不改变 PyPI 包、GitHub Release 附件或 WorkBuddy ZIP 的发布流程。维护时只改一份插件技能。修改 SDK 演示后运行 `cp src/emoo/_search_demo.py plugins/emoo-sdk/skills/emoo-sdk/scripts/search_demo.py`，测试会校验两份内容。插件内容变化时同步递增两份插件清单的版本，SDK 单独发版无需重发未改变的插件。
+
+1. 在临时空目录将 `CODEX_HOME` 指向一个临时目录。运行 `codex plugin marketplace add /仓库绝对路径`、`codex plugin add emoo-sdk@emoo-ai` 及 `codex plugin list --marketplace emoo-ai`。确认安装包能独立运行，避免误用项目中的同名技能。
+2. 在仓库根目录运行 `claude plugin validate . --strict` 和 `claude plugin validate ./plugins/emoo-sdk --strict --profile directory`。清单验证通过后，仍需在有使用权限的真实客户端验收。
+3. 提交后从新的环境按 README 验证仓库安装、新会话自然触发、换词、只画界面及升级。只看界面时不应安装依赖。依赖下载被拒时应明确未运行 SDK。缺少网络或可用账号时单独记录。
+4. 如需向 OpenAI 目录提审，从已审查的提交导出桌面插件，核对 ZIP 根目录内的清单、图标和技能。使用有发布权限的已验证主体按[官方流程](https://developers.openai.com/plugins/deploy/desktop-only)提交。仓库安装与官方目录上架分开验收。
+
+```bash
+git archive --format=zip --output=emoo-codex.zip HEAD:plugins/emoo-sdk .codex-plugin assets skills
+```
