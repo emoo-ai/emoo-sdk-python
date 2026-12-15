@@ -5,26 +5,51 @@ description: 在现有 Python 项目接入 EMOO，包括企业搜索、知识库
 
 # 在现有项目接入 EMOO
 
-使用项目解释器。先运行 `python -m emoo --version`。缺包时按项目指定的版本从 [官方 Release](https://github.com/emoo-ai/emoo-sdk-python/releases) 或已核实的 [PyPI 项目](https://pypi.org/project/emoo-sdk/) 安装。已有 `emoo` 命令属于独立 CLI。
+使用项目的 Python 3.11+ 解释器。先运行 `python -m emoo --version` 核对当前版本。缺包时按项目指定版本从 [PyPI](https://pypi.org/project/emoo-sdk/) 或[官方 Release](https://github.com/emoo-ai/emoo-sdk-python/releases) 安装。已有 `emoo` 命令属于独立 CLI。如需为 Codex 安装指引，可在项目根目录运行 `python -m emoo skill codex`，在同一项目用 `$emoo-sdk` 显式引用。
 
-## 先确定身份
+不要索取、读取、接收或记录密钥，不要查看凭证文件或打印环境变量。
 
+## 首次接入时离线搜索
+
+仅在首次接入或用户要求搜索示例时执行本节。其他任务直接查对应操作的契约。
+
+运行 `python -m emoo schema searchDocs` 核对参数和 `python_methods`。把示例保存为独立脚本 `search_demo.py`，避免覆盖已有文件。运行 `python search_demo.py`，预期输出 `模拟命中 1 条`。无需联网、读取部署配置或运行 `check`。保留占位 Key，勿在共享服务中使用此 HTTP 拦截。
+
+```python
+import asyncio
+from unittest.mock import patch
+
+import httpx
+from emoo import Emoo
+
+
+async def main():
+    data = {
+        "total": 1, "current_page": 1, "page_size": 5, "total_pages": 1,
+        "results": [{"id": 1, "title": "示例手册"}],
+    }
+    response = httpx.Response(200, json={"code": 200, "data": data})
+    with patch.object(httpx.AsyncClient, "send", return_value=response):
+        async with Emoo("https://example.invalid", api_key="emoo_demo") as api:
+            page = await api.search.search(keyword="手册", page_size=5)
+            assert page.total == 1 and page.results[0].id == 1
+            print(f"模拟命中 {page.total} 条")
+
+
+asyncio.run(main())
+```
+
+## 真实接入前确认授权与身份
+
+请工作区创建者或管理员在目标工作区左侧栏底部打开「企业管理 → 设置 → 访问令牌」。其他开发者请联系上述角色。由受信任的运行环境注入 `EMOO_BASE_URL` 和以下一组凭证。公有云用 `https://app.emooai.com`，私有部署保留部署路径前缀。根地址不要带 `/open-api` 或 `/open-api/v1`。
+
+- 固定脚本选「API Key → 创建 API Key」，绑定最小权限用户，Key 仅显示一次，建议设期限。只配置 `EMOO_API_KEY`。用 `async with Emoo.from_env() as api:` 管理客户端，直接 `page = await api.search.search(keyword=keyword, page_size=5)`，只输出 `page.total`。
+- 可信后端选「OAuth 应用 → 创建访问令牌」，将 Client ID 和 Client Secret 分别配置为 `EMOO_CLIENT_ID`、`EMOO_CLIENT_SECRET`。按部署和凭证复用根客户端，每次请求从已验证会话查服务端映射，通过 `api.as_user(verified_open_id)` 搜索。无映射则本地拒绝。不要采用外部传入的 open_id、回退到管理员身份或全局保存用户视图。应用凭证可以代表工作区成员，禁止交给浏览器或不受信任的插件。
+- 仅在获准的环境运行 `python -m emoo check`。它只检查工作区可读。真实搜索另需授权和已知测试词。地址错误时核对网络、部署前缀和根地址。缺少用户身份或 4084 时检查成员映射。权限不足时核实该用户的可见范围。零结果时再核对工作区、测试词和索引状态。
 - 公网使用 HTTPS。显式配置的非本地 HTTP 会告警且明文传输凭证，仅适用于可信隔离网络。不要自动降级。非本地 SSO 保持 HTTPS。
-- 从部署配置读取 EMOO_BASE_URL（根地址）。固定用户仅配置 EMOO_API_KEY。可信服务配置 EMOO_CLIENT_ID 和 EMOO_CLIENT_SECRET。不要同时配置两组，不打印密钥，不传给浏览器或模型。
-- `python -m emoo check` 只读取工作区。仅在获准访问的环境运行。用户操作通过可信会话映射取得 open_id，禁止直接信任请求参数。应用凭证持有者可代表工作区成员，不能交给不受信的插件。
 - 已有 EMOO 登录时安装 sso 可选依赖，使用独立 SSO 凭证。EmooSSO.begin() 的 Login 存在服务端并绑定浏览器，回调一次性取出后 finish(login, code=..., state=...)。每次请求用 await sso.user(api, access_token) 取得核验后的用户视图。验证失败就拒绝访问。退出通知用 verify_logout 校验，按 jti 去重、sid 撤销本地会话。应用自行管理 Cookie 和本地权限。
 
 ## 按当前安装版本写代码
-
-```python
-from emoo import Emoo
-
-async def find(keyword):
-    async with Emoo.from_env() as api:  # 固定用户 API Key
-        return await api.search.search(keyword=keyword, page_size=5)
-```
-
-长驻服务复用根客户端。可信 OAuth 服务按请求使用 api.as_user(verified_open_id)，不要全局保存用户视图。
 
 - 上传并登记文件用 await user.knowledge.upload(path, folder_id=...)。确认目标目录和可见范围。
 - 数据表用 user.kb_table_records.list / insert / update。先查真实表和字段，不猜键名。
