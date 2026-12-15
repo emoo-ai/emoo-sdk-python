@@ -14,6 +14,8 @@
 
 从技能 0.1.7 开始，示例会展示模拟的出差规定和不同情况的提示。接着说「换成查年假」就能再试一次。如果只生成了一个静态网页，请检查是否启用了 `emoo-sdk`，再从技能详情点「去试试」。在已启用的情况下，也可以在新任务中直接描述需求。
 
+**无法从 GitHub 下载时**　先在项目虚拟环境中[安装 Python SDK](#python-quickstart)，再运行 `python -m emoo skill workbuddy`。将当前目录生成的 `emoo-sdk.zip` 上传到 WorkBuddy，按第 2 步继续。技能版本与所装 SDK 一致。
+
 **升级本地 ZIP**　如果 WorkBuddy 提示重名，先确认原技能来源，备份自己的改动。仅在确认旧版可以移除后，从 **已安装 → 旧版技能 → … → 卸载** 移除旧版，再导入新 ZIP 并新建任务。升级 Python 包不会替换 WorkBuddy 中的技能。
 
 真实接入时由可信后端保管凭证。不要把密钥发到对话里或写进示例代码。
@@ -44,6 +46,7 @@ codex plugin add emoo-sdk@emoo-ai
 
 若只想在一个项目中使用，或已装过同名技能，请看[项目内安装](#project-skills)，同一项目选择一种来源。更新插件请看[维护说明](https://github.com/emoo-ai/emoo-sdk-python/blob/main/plugins/emoo-sdk/README.md)。
 
+<a id="python-quickstart"></a>
 ## 直接用 Python 开始
 
 SDK 支持 Python 3.11 及以上的异步服务和脚本。基础包直接依赖 httpx 和 Pydantic，SSO 按需安装。无需启动数据库或安装 CLI。
