@@ -18,7 +18,33 @@
 
 真实接入时由可信后端保管凭证。不要把密钥发到对话里或写进示例代码。
 
-## 用 Codex 或 Python 开始
+<a id="developer-plugins"></a>
+## 在 Codex 或 Claude Code 里试用
+
+选择你正在用的助手，安装一次即可在多个项目中使用。插件来自 [EMOO 的 GitHub 仓库](https://github.com/emoo-ai/emoo-sdk-python/tree/main/plugins/emoo-sdk)，不需要先安装 SDK。需要能访问 GitHub，安装范围为当前用户。
+
+**Codex**　用支持 `codex plugin` 的 Codex CLI，在终端依次运行下面两行。
+
+```bash
+codex plugin marketplace add emoo-ai/emoo-sdk-python
+codex plugin add emoo-sdk@emoo-ai
+```
+
+**Claude Code**　2.1.275 或更新版本可在会话中输入下面这行。
+
+```text
+/plugin install emoo-sdk --marketplace emoo-ai/emoo-sdk-python
+```
+
+**试一次**　在助手里选一个空文件夹，开新对话，直接说下面这句话。
+
+> 我想给自己的小工具加个 EMOO 搜索，先用假资料查一下出差规定。
+
+首次试用需要 Python 3.11+，助手可能会申请下载依赖。用项目虚拟环境运行后，会看到虚构的《出差规定》和一个可以重跑的 Python 文件。再问「换成年假呢？」。演示无需企业账号。若依赖下载失败，允许助手安装后请它重试。确认示例实际运行成功后再接真实数据。
+
+若只想在一个项目中使用，或已装过同名技能，请看[项目内安装](#project-skills)，同一项目选择一种来源。更新插件请看[维护说明](plugins/emoo-sdk/README.md)。
+
+## 直接用 Python 开始
 
 SDK 支持 Python 3.11 及以上的异步服务和脚本。基础包直接依赖 httpx 和 Pydantic，SSO 按需安装。无需启动数据库或安装 CLI。
 
@@ -32,20 +58,7 @@ python -m emoo --version
 python -m emoo schema searchDocs
 ```
 
-确认 SDK 版本，再看搜索契约中的 `python_methods`，应包含 `search.search`。安装后可离线查契约、安装 Skill 和运行模拟搜索。下面任选一种方式，无需克隆仓库或配置企业凭证。
-
-### 用 Codex 运行
-
-在项目根目录执行 `python -m emoo skill codex`，生成 `.agents/skills/emoo-sdk/SKILL.md`。在 Codex 中打开同一项目，用 `$emoo-sdk` 显式引用 Skill。
-
-```text
-$emoo-sdk 用项目解释器运行 python -m emoo --version 和 python -m emoo schema searchDocs。
-创建并运行独立的离线只读搜索示例，不覆盖已有文件。用 unittest.mock 拦截 httpx.AsyncClient.send，
-使用 Emoo("https://example.invalid", api_key="emoo_demo")，模拟并验证命中 1 条。
-不要调用 from_env() 或 check，不要读取凭证或联网。
-```
-
-### 直接用 Python 运行
+确认 SDK 版本，再看搜索契约中的 `python_methods`，应包含 `search.search`。安装后可离线查契约和运行模拟搜索。无需克隆仓库或配置企业凭证。
 
 将以下代码保存为 `search_demo.py`，执行 `python search_demo.py`。预期输出 `模拟命中 1 条`。模拟只验证 SDK 的调用和结果解析。此处的占位 Key 无需替换，HTTP 拦截仅用于独立演示脚本。
 
@@ -111,9 +124,12 @@ asyncio.run(main())
 | API Key 搜索被拒绝（HTTP 403、`code=403`） | 请管理员确认绑定用户在目标工作区是否有角色 |
 | 搜索成功但没有可见命中（`total=0`、`results=[]`） | 用同一成员在同一工作区核对测试词、可见范围和索引状态。零结果本身无法判定权限 |
 
-## 安装选项与其他开发助手
+<a id="project-skills"></a>
+## 项目内安装及可选依赖
 
 按需执行 `python -m pip install "emoo-sdk[sso]"` 并配置独立 SSO 应用，见[登录指南](https://github.com/emoo-ai/emoo-sdk-python/blob/main/docs/sso.md)。生产项目建议固定已验收的版本。若目标版本尚未同步到 [PyPI](https://pypi.org/project/emoo-sdk/)，或需要离线安装，请从 [GitHub Releases](https://github.com/emoo-ai/emoo-sdk-python/releases) 下载 wheel，对照同版 `SHA256SUMS` 验证后安装。离线部署还需准备对应 Python 和操作系统的依赖包。
+
+已有 SDK 的项目可以用下面的命令在当前目录生成技能。Codex 和 Claude Code 生成项目指引，插件另带可换词的演示脚本。项目指引安装后，在同一项目开新会话，试着说「用 EMOO SDK 给我跑一个离线搜索例子」。在 Codex 里也可以明确点名 `$emoo-sdk`。
 
 | 工具 | 命令 | 结果 |
 | --- | --- | --- |

@@ -1,0 +1,20 @@
+{
+  "name": "emoo-ai",
+  "interface": {
+    "displayName": "EMOO"
+  },
+  "plugins": [
+    {
+      "name": "emoo-sdk",
+      "source": {
+        "source": "local",
+        "path": "./plugins/emoo-sdk"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
