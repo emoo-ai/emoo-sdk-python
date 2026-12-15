@@ -13,7 +13,7 @@ message_id 是整数串，status/error 可是 JSON，caller 按事件类型自�
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 __all__ = [
     "ChatInfo",
@@ -86,12 +86,12 @@ class ChatStreamEvent(BaseModel):
 # --------------------------------------------------------------------------
 
 
-class RefFileInfo(BaseModel):
+class RefFileInfo(BaseModel, hide_input_in_errors=True):
     """消息引用文件（url 为临时下载地址，带过期）。"""
 
     file_key: str | None = None
     file_name: str | None = None
-    url: str | None = None
+    url: str | None = Field(default=None, repr=False)
     file_size: int | None = None
     mime_type: str | None = None
 
@@ -131,7 +131,7 @@ class ApprovalState(BaseModel):
     execution: dict[str, Any] | None = None
 
 
-class ChatMessage(BaseModel):
+class ChatMessage(BaseModel, hide_input_in_errors=True):
     """历史消息（GET /chat/{chat_id}/messages 的元素）。
 
     swagger 对 ChatMessage **未声明任何 required 字段**——全部给默认值，
@@ -175,11 +175,11 @@ class ChatMessage(BaseModel):
     approval: ApprovalState | None = None
     agent_task_status: str | None = None
     ext_info: dict[str, Any] | None = None
-    results: list[dict[str, Any]] | None = None
+    results: list[dict[str, Any]] | None = Field(default=None, repr=False)
     created_at: datetime | None = None
 
 
-class ChatHistoryPage(BaseModel):
+class ChatHistoryPage(BaseModel, hide_input_in_errors=True):
     """`GET /chat/{chat_id}/messages` 分页结果（分页按「组」计数）。
 
     每组 = 一条顶层消息 + 对它重新生成的版本；一轮问答是相邻的两组，主动
@@ -195,7 +195,7 @@ class ChatHistoryPage(BaseModel):
     results: list[list[ChatMessage]]
 
 
-class ToolCall(BaseModel):
+class ToolCall(BaseModel, hide_input_in_errors=True):
     """消息工具调用记录（工具卡片的还原数据源）。
 
     `result` 通常为结构化对象，兼容历史文本结果。generate_file：`file_token` 一等字段
@@ -209,7 +209,7 @@ class ToolCall(BaseModel):
     tool_name: str | None = None
     status: str | None = None
     args: dict[str, Any] | None = None
-    result: dict[str, Any] | str | None = None
+    result: dict[str, Any] | str | None = Field(default=None, repr=False)
     error_msg: str | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None

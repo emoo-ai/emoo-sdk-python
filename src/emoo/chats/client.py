@@ -19,7 +19,7 @@ swagger v1.3.0 新增（首页外皮定制）：
 服务身份主动推送使用 call("addAgentMessage", body=...)。
 
 stream_message 走 `Emoo._request_stream`（绕过 _handle_response，body 不预读），
-response 在 async generator 的 finally 中 aclose——caller 提前 break 也安全。
+response 在异步生成器的 finally 中关闭，提前退出时请用 contextlib.aclosing。
 download_generated_file 同样走 `_request_stream`（二进制响应不进 JSON
 envelope 解析），aread 后 finally aclose。
 
@@ -414,7 +414,7 @@ class ChatsAPI:
         **流开始前**若后端用 application/json 拒绝（query 空 / ws_agent_key 不存在
         等），抛 EmooError；流开始后业务错误走 `event=error`。
 
-        caller 提前 break 也安全——response 在 finally 中 aclose。
+        提前停止消费时，用 `contextlib.aclosing` 及时关闭流。
         """
         _require_nonempty_query(query)
         body = _build_message_body(
@@ -448,8 +448,11 @@ class ChatsAPI:
                     continue  # SSE 注释
                 if line.startswith("event:"):
                     current_event = line[len("event:"):].strip() or "message"
+                elif line == "data":
+                    data_lines.append("")
                 elif line.startswith("data:"):
-                    data_lines.append(line[len("data:"):].lstrip())
+                    # SSE 冒号后仅第一个 ASCII 空格是分隔符，其余空白属于正文。
+                    data_lines.append(line[len("data:"):].removeprefix(" "))
                 # id: / retry: 等其他字段忽略
             # 流末尾若缓冲还有内容（最后一个事件后无空行收尾），flush 一次
             if current_event is not None or data_lines:
@@ -514,9 +517,11 @@ async def _emoo_error_from_stream(
         if content_type
         else f"expected {expected} but got empty content-type"
     )
+    data = None
     if isinstance(body, dict):
         code = body.get("code", code)
         message = body.get("message", message)
+        data = body.get("data")
     return EmooError(
-        code=code, message=message, status_code=resp.status_code,
+        code=code, message=message, status_code=resp.status_code, data=data,
     )
