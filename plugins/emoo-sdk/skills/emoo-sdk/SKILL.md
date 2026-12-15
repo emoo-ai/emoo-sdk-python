@@ -1,21 +1,46 @@
 ---
 name: emoo-sdk
-description: 帮开发者给应用、小工具或空项目接入 EMOO 搜索，用虚构资料试查出差规定、报销或年假，或用 EMOO Python SDK 对接知识库、数据表、待办或排查接口。Use for EMOO Python integrations and local search demos. 普通查制度、只画界面和与 EMOO 无关的搜索无需使用。
+description: 帮开发者把 EMOO 接到 Python 应用或空项目。支持用虚构资料试查出差规定、年假与报销，集成企业搜索、知识库、Base 数据表、单点登录、消息、待办、对话和接口排错。Use for EMOO Python integrations and offline demos. 普通查制度、仅画界面和与 EMOO 无关的搜索无需使用。
 ---
 
 # EMOO AI 开发助手
 
-根据用户的目标区分试用、正式接入和纯界面原型。只画界面时不安装依赖。演示使用虚构资料，不需要公司账号。不要索取、读取或输出密钥、凭证文件或环境变量。
+先回答用户要做的事。只问能做什么时，结合对方业务介绍两三个用法。仅咨询或画界面时不创建环境、不装依赖。读表、待办、消息等需求直接查下方对应操作，跳过搜索示例。不要把模拟内容当成公司的真实制度。不要索取或读取密钥、凭证文件、环境变量，也不要把它们写进示例或日志。
 
-## 第一次试用
+## 准备运行环境
 
-1. 在用户选定的项目中复用项目的 Python 3.11+ 虚拟环境。空目录用 `python3 -m venv .venv`（Windows 用 `py -m venv .venv`）。保留已有文件，不改系统环境。下文的 `python` 指项目解释器，如 `.venv/bin/python` 或 `.venv\Scripts\python.exe`。
-2. 用 `python -m emoo --version` 确认 SDK。已有项目按项目依赖约束操作。新环境缺包时用 `python -m pip install emoo-sdk`，通过正常的包管理器安装并复核版本。安装受限时说明需要允许下载依赖，或使用用户提供的离线安装包。不要搜索项目外的缓存、解包临时文件或降级拼装依赖。用户要求完全离线时不要联网。
-3. 将与本文件同目录的 `scripts/search_demo.py` 原样复制到项目，若同名文件不同则换名。用项目解释器执行副本，例如 `python search_demo.py 出差`。用简短关键词（年假、报销、travel policy、leave policy），按单独参数传入。追问换词时重跑同一脚本。演示脚本调用 SDK，在发送 HTTP 请求前返回模拟响应。不要连接企业工作区或运行 `emoo check`。
-4. 先回答用户的问题，注明资料虚构，给出运行过的文件和下一句可以问的话。区分实际模拟命中与后续错误对照。未运行成功时说明卡点，保留可运行的脚本和重试方法，不编造结果。
+1. 在用户选定的项目目录操作。使用 Python 3.11+。已有项目虚拟环境就复用，否则用可用的 Python 执行 `python -m venv .venv`。不要覆盖已有目录。创建失败时说明原因，不能退回安装到系统或助手自带的共享环境。
+2. 以下命令里的 `python` 都指项目虚拟环境解释器，例如 macOS 的 `.venv/bin/python` 或 Windows 的 `.venv\Scripts\python.exe`。先用 `python -m emoo --version` 检查。缺包时遵循项目依赖约束，空项目用 `python -m pip install emoo-sdk` 从 PyPI 安装。安装受限或用户要求断网时，只使用已有依赖或用户提供的离线包。缺依赖就说明缺什么和如何重试，不搜索项目外的缓存。
+3. 用 `python -m emoo schema` 查当前版本支持的操作，按需查单项参数和 Python 方法。先用虚构数据验证目标功能。
 
-## 接入已有应用
+## 试用搜索
 
-- 按安装版本运行 `python -m emoo schema` 查操作，用 `python -m emoo schema searchDocs` 等确认参数及 Python 方法。正式接入前移除演示拦截，参考 [SDK 使用说明](https://github.com/emoo-ai/emoo-sdk-python#readme)。
-- 真实接入需要管理员授权。固定脚本用最小权限的绑定用户，多用户应用由可信后端核验登录身份并映射成员。映射缺失时拒绝访问，不接受前端直接指定的成员身份，不回退到管理员。仅按用户授权范围读取或写入。
-- 空结果只表示当前可见范围内没有命中。搜索被拒绝（HTTP 403、业务码 403）和身份无效（401、4084）分开提示。根据 `EmooError.status_code` 和 `code` 识别失败，其他错误单独报告。
+仅在用户要试搜索或未指定功能而想跑个例子时，使用随包的 `scripts/search_demo.py`。它调用 SDK 并在本地模拟响应。不要用纯网页过滤代替 SDK，不运行 `emoo check`。正式接入前移除演示拦截。
+
+1. 将本技能目录下的 `scripts/search_demo.py` 原样复制到项目中，已有同名文件先比对，内容不同时另选新文件名。根据问题提取关键词，如「年假怎么请」用「年假」。英文示例可用 travel policy、leave policy 或 reimbursement。用项目解释器运行刚复制的实际文件名，例如 `python search_demo.py 出差`。把关键词作为单独的参数传入，不要把用户输入拼成命令。没有可用的随包脚本时报告缺失。
+2. 用用户的语言先回答问题，展示实际命中的虚构文档和示例文件，告诉用户可以直接说「换成年假」。说明后面列出的失败提示只是对照演示。没运行成功时给出具体原因。用户想改例子时保留 SDK 调用和离线拦截，只调整需要的部分。
+
+没有可见命中不能用于推断某篇文档是否存在或是否有权限。搜索被拒绝（HTTP 403、业务码 403）、身份无效（401、4084）与其他失败须分开处理。根据 `EmooError.status_code` 和 `code` 判断，避免用断言处理运行时错误。
+
+## 真实接入前确认授权与身份
+
+请工作区创建者或管理员在目标工作区左侧栏底部打开「企业管理 → 设置 → 访问令牌」。其他开发者请联系上述角色。由受信任的运行环境注入 `EMOO_BASE_URL` 和以下一组凭证。公有云用 `https://app.emooai.com`，私有部署保留部署路径前缀。根地址不要带 `/open-api` 或 `/open-api/v1`。
+
+- 固定脚本选「API Key → 创建 API Key」，绑定最小权限用户，Key 仅显示一次，建议设期限。只配置 `EMOO_API_KEY`。用 `async with Emoo.from_env() as api:` 管理客户端，直接 `page = await api.search.search(keyword=keyword, page_size=5)`，只输出 `page.total`。
+- 可信后端选「OAuth 应用 → 创建访问令牌」，将 Client ID 和 Client Secret 分别配置为 `EMOO_CLIENT_ID`、`EMOO_CLIENT_SECRET`。按部署和凭证复用根客户端，每次请求从已验证会话查服务端映射，通过 `api.as_user(verified_open_id)` 搜索。无映射则本地拒绝。不要采用外部传入的 open_id、回退到管理员身份或全局保存用户视图。应用凭证可以代表工作区成员，禁止交给浏览器或不受信任的插件。
+- 仅在获准的环境运行 `python -m emoo check`。它只检查工作区可读。真实搜索另需授权和已知测试词。地址错误时核对网络、部署前缀和根地址。缺少用户身份或 4084 时检查成员映射。权限不足时核实该用户的可见范围。零结果时再核对工作区、测试词和索引状态。
+- 公网使用 HTTPS。显式配置的非本地 HTTP 会告警且明文传输凭证，仅适用于可信隔离网络。不要自动降级。非本地 SSO 保持 HTTPS。
+- 已有 EMOO 登录时安装 sso 可选依赖，使用独立 SSO 凭证。EmooSSO.begin() 的 Login 存在服务端并绑定浏览器，回调一次性取出后 finish(login, code=..., state=...)。每次请求用 await sso.user(api, access_token) 取得核验后的用户视图。验证失败就拒绝访问。退出通知用 verify_logout 校验，按 jti 去重、sid 撤销本地会话。应用自行管理 Cookie 和本地权限。
+
+## 按当前安装版本写代码
+
+- 上传并登记文件用 await user.knowledge.upload(path, folder_id=...)。确认目标目录和可见范围。
+- 读表先查 `python -m emoo schema getTable` 和 `listRecords`。按表名用 `table = await user.kb_tables.get(table_name=...)` 核对列名、类型和选项。单页用 `user.kb_table_records.list`，全部记录用 `await user.kb_table_records.list_all(table_key=table.table_key, filters=...)`，直接返回记录列表，默认最多 100 页，超限报错。读取 `row.fields` 中需要的列名，保留零值。
+- 等值筛选先区分文本和单选。例如「未付款」是文本时用 `状态:eq:未付款`。单选列要按显示名在 `column.options.options` 中唯一匹配选项。记录可能按 label 或 value 保存，返回时显示 label。两者不同时，分别用 `状态:eq:未付款` 和实际选项值（如 `状态:eq:unpaid`）分页查，按 `record_key` 去重并核对返回的状态。列类型未知时先查定义，模拟也要覆盖 label 与 value 不同的情况。列不可读、选项缺失或有歧义时说明原因，不猜值或放宽筛选。多选列另行确认匹配语义。
+- 写表用 `user.kb_table_records.insert` 或 `update`，先核对字段和权限。
+- 推送用 await api.todos.send(to=open_id, title=title, key=key, source="ERP")。业务键带系统前缀，按人独立办结时加上收件人标识。同工作区同键的所有收件人都会被 resolve(key) 核销。超时后先 status(key)，不要盲目重发。重开用 reopen(key)，批量状态变更和查询用 update_status(thread_keys, status)、query_status(thread_keys)。
+- 待办创建、更新和推送建议传带时区的 due_at。新版 EMOO 可同时传 due_has_time=True 表示到点截止（含午夜），False 表示当天结束后截止。直发 work_items.send 用日期或上海时间到分钟的文本区分精度。兼容旧版时省略 due_has_time，直发只传日期。
+- 普通对话用 chats.send_message，流式用 chats.stream_message。批量写入检查逐项结果。
+- 方法不确定时运行 `python -m emoo schema` 查 operationId，再运行 `python -m emoo schema listRecords` 查看这一项的字段、响应和 python_methods。目录权限缺失时不能推断有权。通用调用示例为 `await user.call("listRecords", body={"table_key": key})`，路径和查询参数分别传 path、query。返回值已经解开 data，HTTP 200 的业务失败也会抛 EmooError。
+
+先用模拟响应验证代码。对真实工作区的发送、写入、删除必须在用户授权范围内执行。汇报时区分模拟验证与实际联调。

@@ -15,6 +15,7 @@ def candidate(tmp_path):
     with ZipFile(folder / "emoo_sdk-0.1.2-py3-none-any.whl", "w") as wheel:
         wheel.writestr("emoo_sdk-0.1.2.dist-info/METADATA", "Version: 0.1.2\n")
         wheel.writestr("emoo/SKILL.md", "## 真实接入前确认授权与身份\nshared")
+        wheel.writestr("emoo/INTRO.md", "search demo")
         wheel.writestr("emoo/WORKBUDDY.md", "version: {version}")
         wheel.writestr("emoo/_search_demo.py", "mock demo")
     (folder / "emoo_sdk-0.1.2.tar.gz").write_bytes(b"source")

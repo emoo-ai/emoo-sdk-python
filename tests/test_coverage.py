@@ -1,5 +1,6 @@
 import inspect
 from operator import attrgetter
+from typing import get_type_hints
 
 import pytest
 import respx
@@ -137,6 +138,21 @@ def test_every_public_operation_has_a_callable_python_entry():
     assert _METHODS["generateToken"] == []  # 由 Session 自动处理
 
 
+async def test_list_methods_do_not_shadow_builtin_list_in_annotations():
+    """Python 3.14 延迟解析注解时，类中的 list 方法可能遮蔽内置类型。"""
+    from emoo.kb_table_permissions import PermissionStrategy
+    from emoo.kb_tables import ColumnDef
+
+    async with Emoo(BASE_URL, api_key="emoo_fixed") as api:
+        create = api.kb_tables.create
+        columns = inspect.signature(create).parameters["columns"]
+        assert columns.annotation == get_type_hints(create)["columns"] == list[ColumnDef] | None
+
+        permissions = api.kb_table_permissions.list
+        result = inspect.signature(permissions).return_annotation
+        assert result == get_type_hints(permissions)["return"] == list[PermissionStrategy]
+
+
 async def test_named_methods_cover_public_inputs():
     # 聚合参数、整策略对象、消息分支和流式开关分别由对应方法打包。
     packed = {
@@ -218,3 +234,12 @@ def test_typed_models_keep_documented_fields():
             if key in models:
                 missing = set(schema.get("properties", {})) - models[key].model_fields.keys()
                 assert not missing, (name, key, missing)
+
+
+def test_skill_methods_are_discoverable():
+    for operation, method in (
+        ("listRecords", "kb_table_records.list_all"),
+        ("pushMessage", "todos.send"),
+        ("deleteMessage", "todos.delete"),
+    ):
+        assert method in describe(operation)["python_methods"]

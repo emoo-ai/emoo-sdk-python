@@ -1,9 +1,11 @@
 ---
 name: emoo-sdk
-description: 在现有 Python 项目接入 EMOO，包括企业搜索、知识库、Base 数据表、单点登录、消息、待办和对话。适用于编写集成代码、核对 EMOO Open API 或排查授权问题。
+description: 帮开发者把 EMOO 接到 Python 应用或空项目。支持用虚构资料试查出差规定、年假与报销，集成企业搜索、知识库、Base 数据表、单点登录、消息、待办、对话和接口排错。Use for EMOO Python integrations and offline demos. 普通查制度、仅画界面和与 EMOO 无关的搜索无需使用。
 ---
 
 # 在现有项目接入 EMOO
+
+只问能力时，结合用户场景介绍两三个用法。仅咨询或画界面时不安装依赖。
 
 使用项目的 Python 3.11+ 解释器。先运行 `python -m emoo --version` 核对当前版本。缺包时按项目指定版本从 [PyPI](https://pypi.org/project/emoo-sdk/) 或[官方 Release](https://github.com/emoo-ai/emoo-sdk-python/releases) 安装。已有 `emoo` 命令属于独立 CLI。如需为 Codex 安装指引，可在项目根目录运行 `python -m emoo skill codex`，在同一项目用 `$emoo-sdk` 显式引用。
 
@@ -11,7 +13,7 @@ description: 在现有 Python 项目接入 EMOO，包括企业搜索、知识库
 
 ## 首次接入时离线搜索
 
-仅在首次接入或用户要求搜索示例时执行本节。其他任务直接查对应操作的契约。
+仅在用户要试搜索或未指定功能而想跑个例子时执行本节。读表、待办、消息等需求直接查下方对应操作，跳过搜索示例。
 
 运行 `python -m emoo schema searchDocs` 核对参数和 `python_methods`。把示例保存为独立脚本 `search_demo.py`，避免覆盖已有文件。运行 `python search_demo.py`，预期输出 `模拟命中 1 条`。无需联网、读取部署配置或运行 `check`。保留占位 Key，勿在共享服务中使用此 HTTP 拦截。
 
@@ -54,8 +56,10 @@ asyncio.run(main())
 ## 按当前安装版本写代码
 
 - 上传并登记文件用 await user.knowledge.upload(path, folder_id=...)。确认目标目录和可见范围。
-- 数据表用 user.kb_table_records.list / insert / update。先查真实表和字段，不猜键名。
-- 推送用 await api.todos.send(to=open_id, title=title, key=key, source="ERP")。业务键带系统前缀。同工作区同键的所有收件人都会被 resolve(key) 核销。超时后先 status(key)，不要盲目重发。重开用 reopen(key)，批量状态变更和查询用 update_status(thread_keys, status)、query_status(thread_keys)。
+- 读表先查 `python -m emoo schema getTable` 和 `listRecords`。按表名用 `table = await user.kb_tables.get(table_name=...)` 核对列名、类型和选项。单页用 `user.kb_table_records.list`，全部记录用 `await user.kb_table_records.list_all(table_key=table.table_key, filters=...)`，直接返回记录列表，默认最多 100 页，超限报错。读取 `row.fields` 中需要的列名，保留零值。
+- 等值筛选先区分文本和单选。例如「未付款」是文本时用 `状态:eq:未付款`。单选列要按显示名在 `column.options.options` 中唯一匹配选项。记录可能按 label 或 value 保存，返回时显示 label。两者不同时，分别用 `状态:eq:未付款` 和实际选项值（如 `状态:eq:unpaid`）分页查，按 `record_key` 去重并核对返回的状态。列类型未知时先查定义，模拟也要覆盖 label 与 value 不同的情况。列不可读、选项缺失或有歧义时说明原因，不猜值或放宽筛选。多选列另行确认匹配语义。
+- 写表用 `user.kb_table_records.insert` 或 `update`，先核对字段和权限。
+- 推送用 await api.todos.send(to=open_id, title=title, key=key, source="ERP")。业务键带系统前缀，按人独立办结时加上收件人标识。同工作区同键的所有收件人都会被 resolve(key) 核销。超时后先 status(key)，不要盲目重发。重开用 reopen(key)，批量状态变更和查询用 update_status(thread_keys, status)、query_status(thread_keys)。
 - 待办创建、更新和推送建议传带时区的 due_at。新版 EMOO 可同时传 due_has_time=True 表示到点截止（含午夜），False 表示当天结束后截止。直发 work_items.send 用日期或上海时间到分钟的文本区分精度。兼容旧版时省略 due_has_time，直发只传日期。
 - 普通对话用 chats.send_message，流式用 chats.stream_message。批量写入检查逐项结果。
 - 方法不确定时运行 `python -m emoo schema` 查 operationId，再运行 `python -m emoo schema listRecords` 查看这一项的字段、响应和 python_methods。目录权限缺失时不能推断有权。通用调用示例为 `await user.call("listRecords", body={"table_key": key})`，路径和查询参数分别传 path、query。返回值已经解开 data，HTTP 200 的业务失败也会抛 EmooError。
