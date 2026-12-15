@@ -1,8 +1,26 @@
 # EMOO Python SDK
 
-在已有 Python 项目中接入企业搜索、知识库、Base、待办、对话和单点登录。支持 Python 3.11 及以上的异步服务和脚本。基础包直接依赖 httpx 和 Pydantic，SSO 按需安装。无需启动数据库或安装 CLI。
+用 Python 接入 EMOO 企业搜索、知识库、Base、待办、对话和单点登录。
 
-## 第一次接入
+## 在 WorkBuddy 里试一次企业搜索
+
+无需预装 SDK、另装命令行工具或提供密钥。
+
+1. 从 [GitHub 最新 Release](https://github.com/emoo-ai/emoo-sdk-python/releases/latest) 下载 [`emoo-sdk-skill.zip`](https://github.com/emoo-ai/emoo-sdk-python/releases/latest/download/emoo-sdk-skill.zip)，不要选 `Source code`。
+2. 在 WorkBuddy 打开 **技能 → 添加技能 → 上传技能**，直接选择下载的 ZIP，无需解压。
+3. 新建任务，打开一个空文件夹，直接说一句话。
+
+> 帮我做个用 EMOO 查公司报销制度的小工具，用模拟数据演示一下查到了、没查到和没有搜索权限时会看到什么，不要读取密钥或连接真实工作区。
+
+预期 WorkBuddy 会在这个文件夹里安装依赖、生成并运行 Python 示例。你应该能看到模拟的报销制度、没有可见结果的提示，以及搜索被拒的提示。如果最后一项显示「身份无效」，请让它单独演示已登录但无搜索权限的情况。
+
+**找不到技能？** 在技能市场搜不到时，按上面的步骤上传 ZIP。已上传却没生效时，在已安装列表里确认 `emoo-sdk` 已启用，再新建任务并说「请使用 emoo-sdk 技能」。
+
+接入真实工作区时，由可信后端保管凭证。不要把密钥发到对话里或写进示例代码。
+
+## 用 Codex 或 Python 开始
+
+SDK 支持 Python 3.11 及以上的异步服务和脚本。基础包直接依赖 httpx 和 Pydantic，SSO 按需安装。无需启动数据库或安装 CLI。
 
 在空项目根目录用 Python 3.11+ 建立虚拟环境。Windows PowerShell 前两行改用 `py -m venv .venv` 和 `.\.venv\Scripts\Activate.ps1`。已有虚拟环境时直接激活，后续 `python` 均使用项目解释器。
 
@@ -89,9 +107,9 @@ asyncio.run(main())
 | 现象 | 先检查 |
 | --- | --- |
 | 地址报错、404 或连接失败 | 核对网络、部署前缀和根地址，勿直接复制 HTTP 文档里的接口地址 |
-| 缺少用户身份或错误码 4084 | 确认凭证类型、目标工作区及该成员的服务端映射 |
-| 权限不足 | 核对绑定或映射的成员能否在该工作区查看目标内容，请管理员确认授权范围 |
-| 返回 0 条 | 用同一成员在同一工作区核对已知测试词、可见范围和索引状态。零结果本身无法判定权限 |
+| OAuth 缺少有效的用户身份（HTTP 401、`code=4084`） | 确认目标工作区及该成员的服务端映射 |
+| API Key 搜索被拒绝（HTTP 403、`code=403`） | 请管理员确认绑定用户在目标工作区是否有角色 |
+| 搜索成功但没有可见命中（`total=0`、`results=[]`） | 用同一成员在同一工作区核对测试词、可见范围和索引状态。零结果本身无法判定权限 |
 
 ## 安装选项与其他开发助手
 
@@ -101,7 +119,7 @@ asyncio.run(main())
 | --- | --- | --- |
 | Codex | `python -m emoo skill codex` | 写入项目 .agents/skills/emoo-sdk |
 | Claude Code | `python -m emoo skill claude` | 写入项目 .claude/skills/emoo-sdk |
-| WorkBuddy | `python -m emoo skill workbuddy` | 生成 emoo-sdk.zip，在技能管理中导入，或直接导入 Release 的技能包 |
+| WorkBuddy | `python -m emoo skill workbuddy` | 本地生成 `emoo-sdk.zip`，与同版 Release 的 `emoo-sdk-skill.zip` 共用一份技能说明 |
 
 升级时若已有不同内容，先检查本地修改，移走旧副本后再生成。也可以直接让助手执行 `python -m emoo schema` 查询当前版本支持的操作。
 

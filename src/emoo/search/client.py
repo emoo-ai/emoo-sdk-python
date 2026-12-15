@@ -1,8 +1,7 @@
 """emoo 搜索能力 API（见 specs）。
 
 常用端点：
-- `search`：POST /search 按关键词检索文档（keyword 不强制必填，但建议传
-  以触发关键词召回）
+- `search`：POST /search 按关键词检索用户可见的文档
 - `list_by_cursor`：POST /data 游标分页批量拉取文档（不支持 keyword /
   ws_agent_key，适用大数据量导出；首次不传 cursor，has_more=False 时结束）
 - `get_doc`：GET /data/doc 文档详情含正文（doc_id / doc_key 二选一定位，
@@ -104,12 +103,16 @@ class SearchAPI:
     ) -> SearchResult:
         """POST /search — 关键词检索用户可见的文档，支持分页与过滤。
 
-        `keyword` 不强制必填（swagger 明说），但建议传以触发关键词召回；不传
-        时等同全量过滤查询。
+        `keyword` 省略或仅含空白时返回空结果。
         `page_size` 后端默认 50，超 200 自动 clamp（由后端处理）。
         `text_format` 后端默认 plain。
 
-        错误码：4084 invalid_open_api_user_id；4092 invalid_open_api_ws_agent_key。
+        成功返回 `total=0` 且 `results=[]` 表示没有可见命中。
+        失败时同时检查 `EmooError.status_code` 和 `EmooError.code`。
+        HTTP 401、code=4084 表示 OAuth 请求缺少有效的用户身份（invalid_open_api_user_id）。
+        API Key 绑定的用户无工作区角色时，搜索被拒绝（HTTP 403、code=403）。
+        找不到指定的工作区智能体时（HTTP 200、code=4081，ws_agent_not_found），
+        SDK 也会抛出 `EmooError`。
         """
         body = _build_search_body(
             keyword=keyword,

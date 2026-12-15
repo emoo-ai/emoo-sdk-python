@@ -169,6 +169,12 @@ def describe(name: str) -> dict:
                 visit(value)
 
     visit(op)
+    # security 按名称引用认证方案，转成组件引用后复用上面的递归收集逻辑。
+    schemes = doc.get("components", {}).get("securitySchemes", {})
+    for requirement in op.get("security", []):
+        for scheme in requirement:
+            if scheme in schemes:
+                visit({"$ref": f"#/components/securitySchemes/{scheme}"})
     result = deepcopy(result)
     # 平台已读写工号，原始 Swagger 暂未声明。保留随包快照以供逐文件比对。
     schemas = result["components"].get("schemas", {})

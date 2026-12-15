@@ -10,6 +10,7 @@ import respx
 
 from emoo import Emoo, EmooError
 from emoo.search import CursorListResult, DocInfo, FilterCondition, SearchResult
+from tests.helpers import search_example
 
 BASE_URL = "https://emoo.test"
 DEFAULT_USER_ID = "ou_test_user"
@@ -75,23 +76,13 @@ async def test_search_minimal_body() -> None:
     client = _client()
     with respx.mock(base_url=BASE_URL) as router:
         route = router.post("/open-api/v1/search").mock(
-            return_value=httpx.Response(
-                200,
-                json=_envelope(
-                    {
-                        "total": 0,
-                        "page_size": 50,
-                        "current_page": 1,
-                        "total_pages": 0,
-                        "results": [],
-                    }
-                ),
-            )
+            return_value=search_example(200, "empty")
         )
         result = await client.search.search()
 
         assert _body_of(route) == {}
         assert isinstance(result, SearchResult)
+        assert result.total == 0
         assert result.results == []
     await client.close()
 
@@ -415,43 +406,29 @@ async def test_list_by_cursor_filter_conditions() -> None:
 
 @pytest.mark.asyncio
 async def test_search_invalid_ws_agent_key_raises() -> None:
-    """4092 = invalid_open_api_ws_agent_key（HTTP 200，body code=4092）。"""
+    """找不到指定的工作区智能体时，HTTP 200 也会抛出业务错误。"""
     client = _client()
     with respx.mock(base_url=BASE_URL) as router:
         router.post("/open-api/v1/search").mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "code": 4092,
-                    "message": "invalid_open_api_ws_agent_key",
-                    "data": None,
-                },
-            )
+            return_value=search_example(200, "agentNotFound")
         )
         with pytest.raises(EmooError) as exc:
             await client.search.search(ws_agent_key="wagent_missing")
-        assert exc.value.code == 4092
+        assert (exc.value.status_code, exc.value.code) == (200, 4081)
     await client.close()
 
 
 @pytest.mark.asyncio
-async def test_search_invalid_user_id_body_raises() -> None:
-    """4084 in body（HTTP 200）。"""
+async def test_search_invalid_user_id_raises() -> None:
+    """OAuth 指定的用户身份无效。"""
     client = _client()
     with respx.mock(base_url=BASE_URL) as router:
         router.post("/open-api/v1/search").mock(
-            return_value=httpx.Response(
-                200,
-                json={
-                    "code": 4084,
-                    "message": "invalid_open_api_user_id",
-                    "data": None,
-                },
-            )
+            return_value=search_example(401, "invalidUser")
         )
         with pytest.raises(EmooError) as exc:
             await client.search.search(keyword="x")
-        assert exc.value.code == 4084
+        assert (exc.value.status_code, exc.value.code) == (401, 4084)
     await client.close()
 
 
