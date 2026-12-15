@@ -4,7 +4,6 @@ import logging
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -215,8 +214,10 @@ def test_skill_targets(tmp_path, monkeypatch):
     codex = install("codex")
     assert install("codex") == codex
     assert install("claude").read_bytes() == codex.read_bytes()
-    with ZipFile(install("workbuddy")) as bundle:
-        assert bundle.read("emoo-sdk/SKILL.md") == codex.read_bytes()
+    workbuddy = install("workbuddy")
+    with pytest.raises(FileExistsError):
+        install("workbuddy")
+    assert workbuddy.is_file()
     codex.write_text("custom")
     with pytest.raises(FileExistsError):
         install("codex")

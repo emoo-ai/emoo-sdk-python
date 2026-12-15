@@ -13,9 +13,15 @@ def candidate(tmp_path):
     folder = tmp_path / "dist"
     folder.mkdir()
     with ZipFile(folder / "emoo_sdk-0.1.2-py3-none-any.whl", "w") as wheel:
-        wheel.writestr("emoo/SKILL.md", "skill")
+        wheel.writestr("emoo_sdk-0.1.2.dist-info/METADATA", "Version: 0.1.2\n")
+        wheel.writestr("emoo/SKILL.md", "## 真实接入前确认授权与身份\nshared")
+        wheel.writestr("emoo/WORKBUDDY.md", "version: {version}")
+        wheel.writestr("emoo/_search_demo.py", "mock demo")
     (folder / "emoo_sdk-0.1.2.tar.gz").write_bytes(b"source")
     assets.prepare(folder)
+    with ZipFile(folder / "emoo-sdk-skill.zip") as skill:
+        assert skill.read("emoo-sdk/SKILL.md").startswith(b"version: 0.1.2")
+        assert skill.read("emoo-sdk/scripts/search_demo.py") == b"mock demo"
     assert len((folder / "SHA256SUMS").read_text().splitlines()) == 3
     return folder, {
         "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",

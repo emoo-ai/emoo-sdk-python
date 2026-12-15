@@ -34,3 +34,11 @@ GitHub Release 和 PyPI 分两次手动发布。先检查正式 Release，确认
 1. 第一次发布时，在 [PyPI 发布设置](https://pypi.org/manage/account/publishing/) 添加 GitHub 待发布项目。项目名为 `emoo-sdk`，所有者为 `emoo-ai`，仓库为 `emoo-sdk-python`，工作流文件名为 `pypi.yml`，环境为 `pypi`。已有项目应在该项目的 Publishing 页面管理授权。
 2. 在公开仓库的 Actions → Publish to PyPI → Run workflow 选择 main，输入同一正式版本标签。准备任务只读下载原始 wheel 和源码包，并核对标签、GitHub 附件摘要和 SHA256SUMS。已在 PyPI 发布且摘要相同的文件会跳过，同名文件摘要冲突时停止。
 3. 只有独立的上传任务可以申请短期发布凭据。发布后核对 PyPI 两个文件的摘要，并在空虚拟环境安装指定版本，执行 `python -m emoo --version` 和离线契约查询。
+
+## WorkBuddy 技能市场
+
+从同版正式 Release 取 `emoo-sdk-skill.zip`，对照 `SHA256SUMS`。本地 `python -m emoo skill workbuddy` 生成的 `emoo-sdk.zip` 用于复测。两个包内都应只有 `emoo-sdk/SKILL.md` 和 `emoo-sdk/scripts/search_demo.py`。技能版本跟随 wheel，发布者与中英文展示信息在 `src/emoo/WORKBUDDY.md` 中维护。Codex 和 Claude Code 继续使用原有格式。
+
+1. 用新任务验证「给我的应用加 EMOO 搜索，先用假资料查出差规定」，检查是否加载技能、创建项目独立环境、运行随包示例，并用「换成年假」确认结果变化。另测「仅画一个 EMOO 搜索框，不接入、不安装」，确认没有安装依赖。再从「去试试」验证显式使用。将自动选择和手动选择分别记录。
+2. 确认 GitHub 和 PyPI 均已发布同一版本。通过 [WorkBuddy 开放平台](https://open.workbuddy.cn/docs/skill) 的已认证发布主体提交技能审核，核对名称、版本、作者及免费选项。说明所需的 Python 版本、依赖安装、演示使用虚构资料和真实接入授权条件。不要上传账号数据或密钥。
+3. GitHub 发布和 WorkBuddy 上架分别进行。平台审核发布后，用未装过该技能的客户端验证能搜到、能安装、能跑通，再把核实过的技能详情链接放在产品帮助和 README 中。更新时另外测试已装旧版本的用户，不假定平台会自动升级。
