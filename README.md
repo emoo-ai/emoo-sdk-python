@@ -6,8 +6,8 @@
 
 试用无需公司账号或密钥。WorkBuddy 会用 Python 3.11 或以上版本准备项目环境。首次安装依赖可能需要联网，搜索演示使用本地虚构资料。
 
-1. 在 WorkBuddy 的 **专家·技能·连接器 → 技能** 中找 **EMOO 开发助手**（`emoo-sdk`）。已安装可跳过，看到市场卡片时点安装。找不到时，下载 [最新正式版技能 ZIP](https://github.com/emoo-ai/emoo-sdk-python/releases/latest/download/emoo-sdk-skill.zip)，在 **添加技能 → 上传技能** 中选择原 ZIP。
-2. 打开 **已安装 → EMOO 开发助手 → 去试试**（旧版显示为 `emoo-sdk`）。在输入框下方点 **选择分组 → 选择本地文件夹**，选一个空文件夹。
+1. 在 WorkBuddy 的 **专家·技能·连接器 → 技能** 中搜索 **EMOO**，选择 **EMOO AI 开发助手**（0.1.7 显示为 **EMOO 开发助手**，标识为 `emoo-sdk`）。已安装可跳过，看到市场卡片时点安装。找不到时，下载 [最新正式版技能 ZIP](https://github.com/emoo-ai/emoo-sdk-python/releases/latest/download/emoo-sdk-skill.zip)，在 **添加技能 → 上传技能** 中选择原 ZIP。
+2. 在 **已安装** 中打开对应技能，点击 **去试试**。在输入框下方点 **选择分组 → 选择本地文件夹**，选一个空文件夹。
 3. 输入框已有试用示例时，直接点 **发送**。如果没有预填内容，或者想换个问题，保留技能标签，输入自己的需求。
 
 > 我想给自己的小工具加个 EMOO 搜索。帮我用假资料试着查一下出差规定，再看看没搜到和没权限有什么区别。
@@ -21,7 +21,7 @@
 <a id="developer-plugins"></a>
 ## 在 Codex 或 Claude Code 里试用
 
-选择你正在用的助手，安装一次即可在多个项目中使用。插件来自 [EMOO 的 GitHub 仓库](https://github.com/emoo-ai/emoo-sdk-python/tree/main/plugins/emoo-sdk)，不需要先安装 SDK。需要能访问 GitHub，安装范围为当前用户。
+选择你正在用的助手，安装一次 **EMOO AI 开发助手** 即可在多个项目中使用。插件来自 [EMOO 的 GitHub 仓库](https://github.com/emoo-ai/emoo-sdk-python/tree/main/plugins/emoo-sdk)，不需要先安装 SDK。需要能访问 GitHub，安装范围为当前用户。
 
 **Codex**　在终端依次运行下面两行。请使用支持 `codex plugin` 的 Codex CLI。
 

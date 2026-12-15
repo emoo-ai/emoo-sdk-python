@@ -1,6 +1,7 @@
 """检查 Git 分发的两个插件入口和演示文件，不依赖宿主登录。"""
 
 import json
+import struct
 from pathlib import Path
 
 import yaml
@@ -34,12 +35,20 @@ def test_plugin_metadata():
     assert codex["requires_local_executor"] is True
     assert PLUGIN / codex["skills"] == SKILL.parent
     listing = codex["interface"]
-    assert listing["displayName"] == claude["displayName"]
+    workbuddy = (ROOT / "src/emoo/WORKBUDDY.md").read_text(encoding="utf-8")
+    header = yaml.safe_load(workbuddy.split("---", 2)[1])
+    assert listing["displayName"] == claude["displayName"] == header["display_name"]
+    assert listing["displayName"] == "EMOO AI 开发助手"
+    assert header["display_name_en"] == "EMOO AI Developer Assistant"
+    assert listing["brandColor"] == "#7429EC"
     assert 0 < len(listing["shortDescription"]) <= 30
     assert 0 < len(listing["defaultPrompt"]) <= 3
     assert all(0 < len(p) <= 128 for p in listing["defaultPrompt"])
     assert listing["composerIcon"] == listing["logo"] == claude["icon"]
-    assert (PLUGIN / listing["logo"]).is_file()
+    icon = (PLUGIN / listing["logo"]).read_bytes()
+    assert icon.startswith(b"\x89PNG\r\n\x1a\n")
+    assert struct.unpack(">II", icon[16:24]) == (512, 512)
+    assert len(icon) <= 500 * 1024
 
 
 def test_plugin_uses_sdk_demo():

@@ -1,7 +1,7 @@
 {
   "name": "emoo-ai",
   "interface": {
-    "displayName": "EMOO"
+    "displayName": "EMOO AI"
   },
   "plugins": [
     {

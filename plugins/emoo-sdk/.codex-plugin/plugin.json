@@ -1,6 +1,6 @@
 {
   "name": "emoo-sdk",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Build and test EMOO search in Python using fictional documents, then check the installed SDK before integrating with your app.",
   "author": {
     "name": "EMOO"
@@ -17,7 +17,7 @@
   "skills": "./skills/",
   "requires_local_executor": true,
   "interface": {
-    "displayName": "EMOO 开发助手",
+    "displayName": "EMOO AI 开发助手",
     "shortDescription": "把 EMOO 搜索接入 Python 应用",
     "longDescription": "用虚构的员工手册试查出差规定和年假，看看查不到、没有权限和身份无效时分别会收到什么提示。助手会在你选择的项目中准备 Python 3.11+ 环境并运行示例，初次安装依赖可能需要联网。演示无需企业账号，接入真实数据需要工作区授权。",
     "developerName": "EMOO",
@@ -33,7 +33,7 @@
       "我想给应用加上 EMOO 年假搜索，先用虚构的员工手册跑个例子。",
       "帮我试试用 EMOO 查报销制度，没搜到和没权限分别会看到什么？"
     ],
-    "brandColor": "#1F107D",
+    "brandColor": "#7429EC",
     "composerIcon": "./assets/emoo.png",
     "logo": "./assets/emoo.png"
   }

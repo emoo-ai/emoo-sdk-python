@@ -45,6 +45,8 @@ GitHub Release 和 PyPI 分两次手动发布。先检查正式 Release，确认
 
 ## Codex 和 Claude Code 插件
 
+三个平台都使用「EMOO AI 开发助手」和官网的紫色图标。图标来自 [EMOO AI 官网](https://emooai.com/emoo-logo.png?v=transparent)，导出为 512×512 透明 PNG，品牌色为 `#7429EC`。Codex 和 Claude Code 共用 `plugins/emoo-sdk/assets/emoo.png`。WorkBuddy 的展示名由 `src/emoo/WORKBUDDY.md` 提供，头像在原技能的发布表单中单独上传同一个 PNG。仓库合并不会更新已提交或已发布的市场版本。
+
 两个仓库市场指向同一个 `plugins/emoo-sdk`。插件随 Git 分发，不改变 PyPI 包、GitHub Release 附件或 WorkBuddy ZIP 的发布流程。维护时只改一份插件技能。修改 SDK 演示后运行 `cp src/emoo/_search_demo.py plugins/emoo-sdk/skills/emoo-sdk/scripts/search_demo.py`，测试会校验两份内容。插件内容变化时同步递增两份插件清单的版本，SDK 单独发版无需重发未改变的插件。
 
 1. 在临时空目录将 `CODEX_HOME` 指向一个临时目录。运行 `codex plugin marketplace add /仓库绝对路径`、`codex plugin add emoo-sdk@emoo-ai` 及 `codex plugin list --marketplace emoo-ai`。确认安装包能独立运行，避免误用项目中的同名技能。

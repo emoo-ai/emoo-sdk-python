@@ -10,5 +10,5 @@
       "description": "Build and test EMOO search in Python using fictional documents, then check the installed SDK before integrating with your app."
     }
   ],
-  "description": "EMOO developer tools for Python applications"
+  "description": "EMOO AI developer tools for Python applications"
 }

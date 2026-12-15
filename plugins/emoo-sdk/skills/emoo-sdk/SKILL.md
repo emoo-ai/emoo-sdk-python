@@ -3,7 +3,7 @@ name: emoo-sdk
 description: 帮开发者给应用、小工具或空项目接入 EMOO 搜索，用虚构资料试查出差规定、报销或年假，或用 EMOO Python SDK 对接知识库、数据表、待办或排查接口。Use for EMOO Python integrations and local search demos. 普通查制度、只画界面和与 EMOO 无关的搜索无需使用。
 ---
 
-# EMOO 开发助手
+# EMOO AI 开发助手
 
 根据用户的目标区分试用、正式接入和纯界面原型。只画界面时不安装依赖。演示使用虚构资料，不需要公司账号。不要索取、读取或输出密钥、凭证文件或环境变量。
 
