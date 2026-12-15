@@ -4,41 +4,98 @@
 
 ## 第一次接入
 
-需要 Python 3.11 或更高版本。请在项目虚拟环境中安装。对于已在 [PyPI](https://pypi.org/project/emoo-sdk/) 发布的版本，使用包名 `emoo-sdk`，在 Python 中导入 `emoo`。
+在空项目根目录用 Python 3.11+ 建立虚拟环境。Windows PowerShell 前两行改用 `py -m venv .venv` 和 `.\.venv\Scripts\Activate.ps1`。已有虚拟环境时直接激活，后续 `python` 均使用项目解释器。
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install emoo-sdk
-python -m emoo schema getWorkspace
+python -m emoo --version
+python -m emoo schema searchDocs
 ```
 
-需要单点登录时运行 `python -m pip install "emoo-sdk[sso]"`。生产项目建议固定已验收的版本。如果目标版本还未同步到 PyPI，或需要离线安装，请从 [GitHub Releases](https://github.com/emoo-ai/emoo-sdk-python/releases) 下载 wheel，对照同版 `SHA256SUMS` 验证后安装。离线部署还需要准备对应 Python 和操作系统的依赖包。
+确认 SDK 版本，再看搜索契约中的 `python_methods`，应包含 `search.search`。安装后可离线查契约、安装 Skill 和运行模拟搜索。下面任选一种方式，无需克隆仓库或配置企业凭证。
 
-用部署环境或密钥管理服务注入变量。SDK 不读取项目的 .env，也不复用 CLI 的默认账号。
+### 用 Codex 运行
 
-| 用途 | 配置 |
-| --- | --- |
-| 所有项目 | EMOO_BASE_URL，例如 https://app.emooai.com 或私有化部署根地址 |
-| 固定身份脚本 | EMOO_API_KEY，绑定权限适合该任务的用户 |
-| 可信后台服务 | EMOO_CLIENT_ID 和 EMOO_CLIENT_SECRET，与 API Key 二选一 |
-| 员工登录 | 另配独立 SSO 应用，见[登录指南](https://github.com/emoo-ai/emoo-sdk-python/blob/main/docs/sso.md) |
+在项目根目录执行 `python -m emoo skill codex`，生成 `.agents/skills/emoo-sdk/SKILL.md`。在 Codex 中打开同一项目，用 `$emoo-sdk` 显式引用 Skill。
 
-运行 `python -m emoo check` 验证连接。它只读取工作区并输出 ID 和 SDK 版本。下面的首个脚本使用固定用户 API Key，只打印搜索结果数量。
+```text
+$emoo-sdk 用项目解释器运行 python -m emoo --version 和 python -m emoo schema searchDocs。
+创建并运行独立的离线只读搜索示例，不覆盖已有文件。用 unittest.mock 拦截 httpx.AsyncClient.send，
+使用 Emoo("https://example.invalid", api_key="emoo_demo")，模拟并验证命中 1 条。
+不要调用 from_env() 或 check，不要读取凭证或联网。
+```
+
+### 直接用 Python 运行
+
+将以下代码保存为 `search_demo.py`，执行 `python search_demo.py`。预期输出 `模拟命中 1 条`。模拟只验证 SDK 的调用和结果解析。此处的占位 Key 无需替换，HTTP 拦截仅用于独立演示脚本。
+
+```python
+import asyncio
+from unittest.mock import patch
+
+import httpx
+from emoo import Emoo
+
+
+async def main():
+    data = {
+        "total": 1, "current_page": 1, "page_size": 5, "total_pages": 1,
+        "results": [{"id": 1, "title": "示例手册"}],
+    }
+    response = httpx.Response(200, json={"code": 200, "data": data})
+    with patch.object(httpx.AsyncClient, "send", return_value=response):
+        async with Emoo("https://example.invalid", api_key="emoo_demo") as api:
+            page = await api.search.search(keyword="手册", page_size=5)
+            assert page.total == 1 and page.results[0].id == 1
+            print(f"模拟命中 {page.total} 条")
+
+
+asyncio.run(main())
+```
+
+## 获授权后查询真实工作区
+
+请工作区创建者或管理员在目标工作区左侧栏底部打开 **企业管理 → 设置 → 访问令牌**。其他开发者请联系上述角色。根据用途选择一组凭证，由受信任的运行环境注入，勿把密钥交给开发助手、写进代码或日志。
+
+| 用途 | 开通方式 | 环境变量 |
+| --- | --- | --- |
+| 固定用户脚本 | API Key → 创建 API Key，绑定仅具所需权限的用户。Key 只显示一次，建议设置期限 | `EMOO_API_KEY`（以 `emoo_` 开头） |
+| 可信后端 | OAuth 应用 → 创建访问令牌，取得 Client ID 和 Client Secret | `EMOO_CLIENT_ID` 和 `EMOO_CLIENT_SECRET` |
+
+两种方式都需配置 `EMOO_BASE_URL`。公有云用 `https://app.emooai.com`，私有部署保留部署路径前缀。只填根地址，不要附加 `/open-api` 或 `/open-api/v1`。SDK 不读取项目的 `.env`，也不复用 CLI 默认账号。
+
+在获授权的运行环境执行 `python -m emoo check`。**成功只表示工作区可读**，搜索还需要用户身份和相应的数据权限。
+
+**固定用户脚本**使用已绑定的身份。另存以下代码为 `search_live.py`，将关键词换为获准查询的已知测试词，再执行 `python search_live.py`。脚本只输出命中数。已克隆仓库也可执行 `python examples/search.py 已知测试词`。
 
 ```python
 import asyncio
 from emoo import Emoo
 
+
 async def main():
     async with Emoo.from_env() as api:
-        result = await api.search("质量检验标准", page_size=5)
-        print(result.total)
+        page = await api.search.search(keyword="已知测试词", page_size=5)
+        print(page.total)
+
 
 asyncio.run(main())
 ```
 
-## 让开发助手接入
+**可信后端**按请求从已验证的会话查服务端账号映射，再用 `api.as_user(verified_open_id)` 搜索。缺少映射就拒绝，不能采用外部传入的 `open_id` 或回退到管理员身份。见[后端只读示例](https://github.com/emoo-ai/emoo-sdk-python/blob/main/examples/backend_search.py)。单独运行该文件只使用模拟数据。
 
-在已有项目根目录选择一个命令。查契约和安装指引均可离线完成。
+| 现象 | 先检查 |
+| --- | --- |
+| 地址报错、404 或连接失败 | 核对网络、部署前缀和根地址，勿直接复制 HTTP 文档里的接口地址 |
+| 缺少用户身份或错误码 4084 | 确认凭证类型、目标工作区及该成员的服务端映射 |
+| 权限不足 | 核对绑定或映射的成员能否在该工作区查看目标内容，请管理员确认授权范围 |
+| 返回 0 条 | 用同一成员在同一工作区核对已知测试词、可见范围和索引状态。零结果本身无法判定权限 |
+
+## 安装选项与其他开发助手
+
+按需执行 `python -m pip install "emoo-sdk[sso]"` 并配置独立 SSO 应用，见[登录指南](https://github.com/emoo-ai/emoo-sdk-python/blob/main/docs/sso.md)。生产项目建议固定已验收的版本。若目标版本尚未同步到 [PyPI](https://pypi.org/project/emoo-sdk/)，或需要离线安装，请从 [GitHub Releases](https://github.com/emoo-ai/emoo-sdk-python/releases) 下载 wheel，对照同版 `SHA256SUMS` 验证后安装。离线部署还需准备对应 Python 和操作系统的依赖包。
 
 | 工具 | 命令 | 结果 |
 | --- | --- | --- |
@@ -47,12 +104,6 @@ asyncio.run(main())
 | WorkBuddy | `python -m emoo skill workbuddy` | 生成 emoo-sdk.zip，在技能管理中导入，或直接导入 Release 的技能包 |
 
 升级时若已有不同内容，先检查本地修改，移走旧副本后再生成。也可以直接让助手执行 `python -m emoo schema` 查询当前版本支持的操作。
-
-可以把这句话交给开发助手。
-
-> 在当前项目接入 EMOO。先用 emoo-sdk 的本地契约确认参数。采购单提交时通知审批人，审批完成时核销待办。沿用项目现有账号映射，先用模拟请求写测试，暂时不向真实员工推送。
-
-对象存储直传的连接、连接池等待、读取和写入超时分别为 10、10、120、300 秒。PUT 与表单 POST 均生效，复用已有 HTTP 客户端时只覆盖本次请求。写入超时按数据块之间的等待计算。慢文件解析可用 `await client.kb_files.extract_content(keys, timeout=300)` 单独延长等待。普通 Open API 请求超时保持不变。批量上传会检查凭证数量、唯一性和确认结果，按请求顺序返回。
 
 ## 常用操作
 
@@ -68,6 +119,8 @@ doc = await user.knowledge.upload("采购制度.pdf", folder_id=folder_id)
 ```
 
 文件上传依次获取凭证、直传存储、确认和登记。单文件会读入内存。请事先确认目录及默认可见范围。多步失败时可通过 kb_files 和 kb_docs 分步排查，登记成功后索引可能仍在更新。
+
+对象存储直传的连接、连接池等待、读取和写入超时分别为 10、10、120、300 秒。PUT 与表单 POST 均生效，复用已有 HTTP 客户端时只覆盖本次请求。写入超时按数据块之间的等待计算。慢文件解析可用 `await client.kb_files.extract_content(keys, timeout=300)` 单独延长等待。普通 Open API 请求超时保持不变。批量上传会检查凭证数量、唯一性和确认结果，按请求顺序返回。
 
 在支持知识库文件更新的部署上，可以保留原文档的 `doc_key` 并替换源文件。先用 `kb_files` 上传和确认新文件，再将确认后的 `file_key` 和文件信息交给 `replace_file`。服务端会重新解析新文件，索引更新可能稍后完成。
 

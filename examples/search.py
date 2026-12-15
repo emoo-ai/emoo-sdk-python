@@ -1,4 +1,4 @@
-"""使用绑定用户的 EMOO_API_KEY 和 EMOO_BASE_URL，只读查询并打印命中数。"""
+"""真实只读搜索。获授权后由运行环境注入 EMOO_BASE_URL 和固定用户 EMOO_API_KEY。"""
 
 import asyncio
 import sys
@@ -8,7 +8,7 @@ from emoo import Emoo
 
 async def main(keyword: str):
     async with Emoo.from_env() as api:
-        result = await api.search(keyword, page_size=5)
+        result = await api.search.search(keyword=keyword, page_size=5)
         print(result.total)
 
 
