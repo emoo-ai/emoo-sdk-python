@@ -9,6 +9,7 @@ emoo 表权限是表维度的高层抽象，底层 role+binding+policy 由后端
 行为约束来源。
 """
 
+import builtins
 from typing import Any
 
 from .._base import segment
@@ -25,7 +26,7 @@ class TablePermissionsAPI:
     def __init__(self, request_fn) -> None:
         self._request = request_fn
 
-    async def list(self, table_key: str) -> list[PermissionStrategy]:
+    async def list(self, table_key: str) -> builtins.list[PermissionStrategy]:
         """GET /data/table/{table_key}/permissions — 列出表的全部权限策略。
 
         非超管 → 4042；表不存在 → 4133。

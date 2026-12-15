@@ -8,6 +8,7 @@ swagger 把 table 和 column 一起发布，column 是 table 的子资源
 两者共享 `Emoo._request`；分别挂在 `Emoo.kb_tables` 和 `Emoo.kb_columns`。
 """
 
+import builtins
 from typing import Any
 
 from .._base import UNSET, require_table_id, table_id_body
@@ -49,7 +50,7 @@ class TablesAPI:
         table_name: str,
         extra: dict[str, Any] | None = None,
         folder_id: int | None = None,
-        columns: list[ColumnDef] | None = None,
+        columns: builtins.list[ColumnDef] | None = None,
     ) -> TableInfo:
         """POST /data/table — 建表，可同时指定初始列与所属 folder。
 

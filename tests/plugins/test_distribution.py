@@ -58,3 +58,23 @@ def test_plugin_uses_sdk_demo():
     demo = SKILL / "scripts/search_demo.py"
     assert not demo.is_symlink()
     assert demo.read_bytes() == (ROOT / "src/emoo/_search_demo.py").read_bytes()
+
+
+def test_distributed_skills_share_body_and_demo(tmp_path):
+    """A platform may change the listing, never fork the integration guide."""
+    from zipfile import ZipFile
+
+    from emoo._workbuddy import write_skill
+
+    package = tmp_path / "emoo-sdk.zip"
+    write_skill(ROOT / "src/emoo", "0.0.1", package)
+    with ZipFile(package) as archive:
+        workbuddy = archive.read("emoo-sdk/SKILL.md").decode()
+        assert archive.read("emoo-sdk/scripts/search_demo.py") == (
+            SKILL / "scripts/search_demo.py"
+        ).read_bytes()
+    plugin = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    project = (ROOT / "src/emoo/SKILL.md").read_text(encoding="utf-8")
+    assert plugin.split("\n---\n", 1)[0] == project.split("\n---\n", 1)[0]
+    assert plugin.split("\n---\n", 1)[1] == workbuddy.split("\n---\n", 1)[1]
+    assert project[project.index("## 真实接入前确认授权与身份"):] in plugin
