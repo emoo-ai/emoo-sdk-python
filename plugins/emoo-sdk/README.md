@@ -19,7 +19,10 @@ Claude Code 用户在会话中输入下面这行。
 /plugin install emoo-sdk --marketplace emoo-ai/emoo-sdk-python
 ```
 
-更新前确认插件来源为 `emoo-ai`。Codex 使用 `codex plugin marketplace upgrade emoo-ai` 刷新市场，再用 `codex plugin list --marketplace emoo-ai` 核对版本。Claude Code 使用 `/plugin update emoo-sdk@emoo-ai`。之后新开会话。插件和项目中安装的 Python 包分别更新。
+更新前确认插件来源为 `emoo-ai`。更新后新开会话。插件和项目中安装的 Python 包分别更新。
+
+- Codex 先用 `codex plugin marketplace upgrade emoo-ai` 刷新市场，再用 `codex plugin list --marketplace emoo-ai` 核对已安装版本。若仍是旧版，重新运行 `codex plugin add emoo-sdk@emoo-ai` 后再核对。
+- Claude Code 在终端运行 `claude plugin update emoo-sdk@emoo-ai`。
 
 [其他安装方式](https://github.com/emoo-ai/emoo-sdk-python#developer-plugins) · [反馈](https://github.com/emoo-ai/emoo-sdk-python/issues)
 

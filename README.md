@@ -23,7 +23,7 @@
 
 选择你正在用的助手，安装一次即可在多个项目中使用。插件来自 [EMOO 的 GitHub 仓库](https://github.com/emoo-ai/emoo-sdk-python/tree/main/plugins/emoo-sdk)，不需要先安装 SDK。需要能访问 GitHub，安装范围为当前用户。
 
-**Codex**　用支持 `codex plugin` 的 Codex CLI，在终端依次运行下面两行。
+**Codex**　在终端依次运行下面两行。请使用支持 `codex plugin` 的 Codex CLI。
 
 ```bash
 codex plugin marketplace add emoo-ai/emoo-sdk-python
@@ -42,7 +42,7 @@ codex plugin add emoo-sdk@emoo-ai
 
 首次试用需要 Python 3.11+，助手可能会申请下载依赖。用项目虚拟环境运行后，会看到虚构的《出差规定》和一个可以重跑的 Python 文件。再问「换成年假呢？」。演示无需企业账号。若依赖下载失败，允许助手安装后请它重试。确认示例实际运行成功后再接真实数据。
 
-若只想在一个项目中使用，或已装过同名技能，请看[项目内安装](#project-skills)，同一项目选择一种来源。更新插件请看[维护说明](plugins/emoo-sdk/README.md)。
+若只想在一个项目中使用，或已装过同名技能，请看[项目内安装](#project-skills)，同一项目选择一种来源。更新插件请看[维护说明](https://github.com/emoo-ai/emoo-sdk-python/blob/main/plugins/emoo-sdk/README.md)。
 
 ## 直接用 Python 开始
 
