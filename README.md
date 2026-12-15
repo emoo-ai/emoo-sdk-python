@@ -79,7 +79,9 @@ updated = await user.kb_docs.replace_file(
 await user.kb_docs.update(doc_key=updated.doc_key, title="采购制度", folder_id=target_folder_id)
 ```
 
-仅改名时省略 `folder_id`，显式传 `None` 会移到根目录。移动还需在目标位置有新建权限。旧部署可能不支持这两个写操作，请先确认接口可用，避免失败后自动删除原文档。列目录时，`FolderItem.file_size` 以字节为单位，未知为 `None`。同名且大小相同的文件仍可能有不同内容。
+重复提交当前 `file_key` 通常会返回原文档，保留已有元数据。如果上次解析已终态失败，重提会重新触发解析。列目录时，`FolderItem.file_size` 以字节为单位，未知为 `None`。同名且大小相同的文件仍可能有不同内容。
+
+仅改名时省略 `folder_id`，显式传 `None` 会移到根目录。传入当前目录不会改变排序，仍会校验移动权限。实际移动还需要目标位置的新建权限。目标目录无效时，`EmooError.code` 可能为 `4205` 或 `4012`，错误详情可能为空。旧部署可能不支持这两个写操作，请先确认接口可用，避免失败后自动删除原文档。
 
 ```python
 key = f"erp:purchase:{order_id}:{approval_round}"

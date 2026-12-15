@@ -1,5 +1,6 @@
 """Tests for emoo.kb_docs (register / replace / update / delete / permission)."""
 
+from copy import deepcopy
 from typing import Any, get_type_hints
 
 import httpx
@@ -7,7 +8,8 @@ import pytest
 import respx
 from pydantic import TypeAdapter
 
-from emoo import EmooError
+from emoo import EmooError, describe
+from emoo.catalog import _index
 from emoo.kb_docs import (
     AudienceType,
     DocPermissionAudience,
@@ -242,6 +244,31 @@ def test_update_folder_id_annotation() -> None:
     assert adapter.validate_python(9) == 9
 
 
+def test_update_schema_explains_folder_errors_without_changing_snapshot() -> None:
+    raw = _index()["updateKbFile"][3]
+    before = deepcopy(raw)
+    spec = describe("updateKbFile")
+    folder = spec["components"]["schemas"]["KbFileUpdateRequest"]["properties"]["folder_id"]
+    response = spec["operation"]["responses"]["200"]
+    for item in (folder, response):
+        assert "4012" in item["description"]
+        assert "4205" in item["description"]
+    assert raw == before
+
+
+@pytest.mark.parametrize("operation", ["updateKbFile", "replaceKbFile"])
+def test_file_schema_allows_null_legacy_metadata(operation) -> None:
+    schemas = describe(operation)["components"]["schemas"]
+    extra = schemas["KbFileExtra"]["properties"]
+    for key in ("file_name", "file_size", "mime_type"):
+        assert extra[key].get("nullable") is True
+    if operation == "replaceKbFile":
+        request = schemas["KbFileReplaceRequest"]
+        for key in ("file_name", "file_size"):
+            assert key in request["required"]
+            assert not request["properties"][key].get("nullable")
+
+
 @pytest.mark.parametrize(("extra", "name", "size"), [
     ({}, None, None),
     ({"file_name": "old.pdf"}, "old.pdf", None),
@@ -260,18 +287,21 @@ async def test_update_title_and_folder_with_legacy_metadata(extra, name, size) -
         assert route.call_count == 1
 
 
-@pytest.mark.parametrize(("code", "message"), [
-    (4012, "data_not_found"), (4205, "base_folder_not_found"), (4042, "permission_denied"),
+@pytest.mark.parametrize(("code", "message", "data"), [
+    (4012, "data_not_found", {"folder_id": 9}),
+    (4205, "base_folder_not_found", None),
+    (4042, "permission_denied", None),
 ])
-async def test_update_folder_business_error(code, message) -> None:
+async def test_update_folder_business_error(code, message, data) -> None:
     async with make_emoo() as client, respx.mock(base_url=BASE_URL) as router:
         route = router.put("/open-api/v1/data/kb-file/dk_xxx").respond(
-            200, json={"code": code, "message": message, "data": {"folder_id": 9}}
+            200, json={"code": code, "message": message, "data": data}
         )
         with pytest.raises(EmooError) as exc:
             await client.kb_docs.update(doc_key="dk_xxx", folder_id=9)
         assert exc.value.code == code
-        assert exc.value.data == {"folder_id": 9}
+        assert exc.value.message == message
+        assert exc.value.data == data
         assert route.call_count == 1
 
 
