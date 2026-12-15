@@ -1,6 +1,9 @@
 import json, time
 from typing import Any
-from emoo import Emoo
+
+import httpx
+
+from emoo import Emoo, describe
 
 BASE_URL = "https://emoo.test"
 DEFAULT_USER_ID = "ou_test_user"
@@ -16,6 +19,13 @@ def make_emoo(*, base_url: str = BASE_URL) -> Emoo:
 
 def envelope(data: Any, code: int = 200) -> dict[str, Any]:
     return {"code": code, "message": "success", "data": data}
+
+
+def search_example(status: int, name: str) -> httpx.Response:
+    """用随包 searchDocs 契约中的示例构造模拟响应。"""
+    response = describe("searchDocs")["operation"]["responses"][str(status)]
+    example = response["content"]["application/json"]["examples"][name]
+    return httpx.Response(status, json=example["value"])
 
 
 def body_of(target: Any) -> dict[str, Any]:

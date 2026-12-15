@@ -13,7 +13,7 @@ from emoo import Emoo, EmooError
 from emoo.__main__ import install
 from examples.backend_search import VerifiedSession, WorkspaceSearch
 from examples.search import main as fixed_search
-from tests.helpers import BASE_URL, body_of, envelope
+from tests.helpers import BASE_URL, body_of, envelope, search_example
 
 ROOT = Path(__file__).resolve().parents[1]
 V1 = BASE_URL + "/open-api/v1"
@@ -51,11 +51,16 @@ async def test_fixed_search(monkeypatch, capsys):
     monkeypatch.delenv("EMOO_CLIENT_ID", raising=False)
     monkeypatch.delenv("EMOO_CLIENT_SECRET", raising=False)
     with respx.mock() as router:
-        route = router.post(V1 + "/search").mock(return_value=page(1))
+        denied = search_example(403, "noWorkspaceRole")
+        route = router.post(V1 + "/search").mock(side_effect=[page(1), denied])
         await fixed_search("手册")
         assert capsys.readouterr().out == "1\n"
         assert "Emoo-User-Id" not in route.calls.last.request.headers
         assert body_of(route) == {"keyword": "手册", "page_size": 5}
+
+        with pytest.raises(EmooError) as exc:
+            await fixed_search("手册")
+        assert (exc.value.status_code, exc.value.code) == (403, 403)
 
 
 async def test_backend_search_isolates_members():
@@ -66,14 +71,14 @@ async def test_backend_search_isolates_members():
         assert not router.calls
 
         auth = router.get(V1 + "/auth/token").respond(200, json=envelope({"access_token": "demo"}))
-        denied = httpx.Response(403, json={"code": 4042, "message": "permission_denied"})
-        route = router.post(V1 + "/search").mock(side_effect=[page(1, 2), page(), denied])
+        invalid_user = search_example(401, "invalidUser")
+        route = router.post(V1 + "/search").mock(side_effect=[page(1, 2), page(), invalid_user])
         a, b = VerifiedSession("a"), VerifiedSession("b")
         assert await search.count(a, "手册") == 2
         assert await search.count(b, "手册") == 0
         with pytest.raises(EmooError) as exc:
-            await search.count(a, "受限文档")
-        assert exc.value.status_code == 403
+            await search.count(a, "手册")
+        assert (exc.value.status_code, exc.value.code) == (401, 4084)
         assert auth.call_count == 1
         assert [c.request.headers["Emoo-User-Id"] for c in route.calls] == [
             "member-a", "member-b", "member-a",

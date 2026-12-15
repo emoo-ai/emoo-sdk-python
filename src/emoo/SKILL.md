@@ -39,6 +39,8 @@ async def main():
 asyncio.run(main())
 ```
 
+扩展 `searchDocs` 示例时，成功返回 `total=0` 且 `results=[]` 表示没有可见命中，不能据此判断某篇文档的权限。模拟「没有搜索权限」用 API Key 绑定用户无工作区角色的响应（HTTP 403、`code=403`）。HTTP 401、`code=4084` 表示 OAuth 请求缺少有效的用户身份。捕获 `EmooError` 后同时断言 `status_code` 和 `code`，不要依赖消息文本。
+
 ## 真实接入前确认授权与身份
 
 请工作区创建者或管理员在目标工作区左侧栏底部打开「企业管理 → 设置 → 访问令牌」。其他开发者请联系上述角色。由受信任的运行环境注入 `EMOO_BASE_URL` 和以下一组凭证。公有云用 `https://app.emooai.com`，私有部署保留部署路径前缀。根地址不要带 `/open-api` 或 `/open-api/v1`。
