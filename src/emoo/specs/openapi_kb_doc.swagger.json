@@ -430,7 +430,7 @@
       "put": {
         "tags": ["知识库/上传文件"],
         "summary": "改名 / 移动知识库文件",
-        "description": "改展示名或移动到别的 folder，**doc_key 不变**。PATCH 语义：只改传了的字段，两者至少提供一项。\n\n门禁与站内一致：改名 = 上传者本人 ∨ 文档编辑权；移动还要校验目标 folder 的新建权（移到根按工作区「知识库创建」开关）。",
+        "description": "改展示名或移动到别的 folder，**doc_key 不变**。PATCH 语义：只改传了的字段，两者至少提供一项。\n\n门禁与站内一致：改名 = 上传者本人 ∨ 文档编辑权；移动还要校验目标 folder 的新建权（移到根按工作区「知识库创建」开关）。\n\n传一个与当前相同的 folder_id 不会把文档重排到目录末尾，也不要求目标 folder 的新建权（源侧移动门禁照验）—— 同步工具每轮都带上 folder_id 是安全的。",
         "operationId": "updateKbFile",
         "parameters": [
           { "name": "doc_key", "in": "path", "required": true, "schema": { "type": "string" }, "description": "文件文档的 doc_key" }
@@ -464,7 +464,7 @@
       "put": {
         "tags": ["知识库/上传文件"],
         "summary": "替换知识库文件的源文件",
-        "description": "给已建档的文件换一份新的源文件（本地文件改动后的增量更新）。**doc_key / 所在 folder / 权限 / 创建者全部不变**，正文由同步链按新文件重新解析、重建索引。\n\n相比「删旧建新」：站内链接、对话引用、单独配置过的文档权限都不会断，回收站也不会堆旧文档。\n\n新文件的 file_key 同样来自直传流程（upload-credentials → 直传 → confirm）。门禁：上传者本人 ∨ 文档编辑权（含文件夹继承）。",
+        "description": "给已建档的文件换一份新的源文件（本地文件改动后的增量更新）。**doc_key / 所在 folder / 权限 / 创建者全部不变**，正文由同步链按新文件重新解析、重建索引。\n\n相比「删旧建新」：站内链接、对话引用、单独配置过的文档权限都不会断，回收站也不会堆旧文档。\n\n新文件的 file_key 同样来自直传流程（upload-credentials → 直传 → confirm）。门禁：上传者本人 ∨ 文档编辑权（含文件夹继承）。\n\n**幂等**：传当前已经在用的 file_key 是空操作，原样返回当前文档，extra / updated_by 都不更新 —— 客户端超时重发不会把已经解析好的正文清空重来。例外是这份文件的解析已经终态失败（parse_status=failed），那时会重新触发解析，这是卡住的文档唯一的补救入口。要改 mime_type 之类的元数据需换一个 file_key。",
         "operationId": "replaceKbFile",
         "parameters": [
           { "name": "doc_key", "in": "path", "required": true, "schema": { "type": "string" }, "description": "文件文档的 doc_key" }
