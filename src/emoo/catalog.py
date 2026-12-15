@@ -49,6 +49,8 @@ _METHODS = {
     "createKbFile": ["kb_docs.register"],
     "deleteKbFile": ["kb_docs.delete"],
     "createKbFileBatch": ["kb_docs.register_batch"],
+    "replaceKbFile": ["kb_docs.replace_file"],
+    "updateKbFile": ["kb_docs.update"],
     "getKbFilePermission": ["kb_docs.get_permission"],
     "setKbFilePermission": ["kb_docs.set_permission"],
     "getUploadCredentials": ["kb_files.upload_credentials"],
@@ -181,6 +183,26 @@ def describe(name: str) -> dict:
         if "employee_no_exists" not in failure.get("enum", []):
             failure.setdefault("enum", []).append("employee_no_exists")
             failure["description"] = "open_id_not_found 表示成员不存在，employee_no_exists 表示工号已被占用"
+    # 旧文档可能只保存了部分元数据。仅补充响应说明，换源请求仍需文件名和大小。
+    if "KbFileExtra" in schemas:
+        extra = schemas["KbFileExtra"]["properties"]
+        for field in ("file_name", "file_size", "mime_type"):
+            extra[field]["nullable"] = True
+        extra["mime_type"]["description"] = "MIME 类型，可能为空字符串或 null。"
+    if name == "updateKbFile":
+        # 权限校验和实际移动都可能发现目录无效，业务码不同。
+        folder = schemas["KbFileUpdateRequest"]["properties"]["folder_id"]
+        folder["description"] = (
+            "省略时保留原目录，null 表示移到根目录。目标目录不存在或不属于当前应用时，"
+            "权限校验可返回 4205，写入时复查可返回 4012。"
+        )
+        response = result["operation"]["responses"]["200"]
+        if "4205" not in response["description"]:
+            response["description"] += "\n- 4205 base_folder_not_found（校验目标目录时未找到，data 可为 null）"
+    if name == "listFolderItems":
+        schemas["FolderItem"]["properties"]["file_size"]["description"] = (
+            "文档的文件字节数，未知时可为 null。同名且大小相同的文件仍可能有不同内容。"
+        )
     return result
 
 

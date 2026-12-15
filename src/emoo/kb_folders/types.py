@@ -55,6 +55,8 @@ class FolderItem(BaseModel):
     # document 专用
     file_key: str | None = None
     file_name: str | None = None
+    # 文件字节数未知时为 None。仅凭文件名和大小无法确认内容相同。
+    file_size: int | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
     source_type: str | None = None

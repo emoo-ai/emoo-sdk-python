@@ -261,7 +261,20 @@ async def test_list_items_parses_mixed_types() -> None:
         assert items[1].table_key == "tb_x"
         assert items[2].type is FolderItemType.DOCUMENT
         assert items[2].doc_key == "dc_y"
+        assert items[2].file_size is None  # 旧版未返回该字段
     await client.close()
+
+
+async def test_list_items_preserves_document_sizes() -> None:
+    sizes = [None, 0, 204800]
+    items = [
+        {"type": "document", "id": i, "name": "报告", "file_size": size}
+        for i, size in enumerate(sizes, start=1)
+    ]
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        router.get("/open-api/v1/data/folder/items").respond(200, json=_envelope({"items": items}))
+        result = await client.kb_folders.list_items()
+        assert [item.file_size for item in result] == sizes
 
 
 # --------------------------------------------------------------------------

@@ -69,6 +69,20 @@ doc = await user.knowledge.upload("采购制度.pdf", folder_id=folder_id)
 
 文件上传依次获取凭证、直传存储、确认和登记。单文件会读入内存。请事先确认目录及默认可见范围。多步失败时可通过 kb_files 和 kb_docs 分步排查，登记成功后索引可能仍在更新。
 
+在支持知识库文件更新的部署上，可以保留原文档的 `doc_key` 并替换源文件。先用 `kb_files` 上传和确认新文件，再将确认后的 `file_key` 和文件信息交给 `replace_file`。服务端会重新解析新文件，索引更新可能稍后完成。
+
+```python
+updated = await user.kb_docs.replace_file(
+    doc_key=doc.doc_key, file_key=new_file_key,
+    file_name="采购制度修订版.pdf", file_size=new_file_size,
+)
+await user.kb_docs.update(doc_key=updated.doc_key, title="采购制度", folder_id=target_folder_id)
+```
+
+重复提交当前 `file_key` 通常会返回原文档，保留已有元数据。如果上次解析已终态失败，重提会重新触发解析。列目录时，`FolderItem.file_size` 以字节为单位，未知为 `None`。同名且大小相同的文件仍可能有不同内容。
+
+仅改名时省略 `folder_id`，显式传 `None` 会移到根目录。传入当前目录不会改变排序，仍会校验移动权限。实际移动还需要目标位置的新建权限。目标目录无效时，`EmooError.code` 可能为 `4205` 或 `4012`，错误详情可能为空。旧部署可能不支持这两个写操作，请先确认接口可用，避免失败后自动删除原文档。
+
 ```python
 key = f"erp:purchase:{order_id}:{approval_round}"
 await api.todos.send(to=approver_open_id, title="采购单待审批", key=key,
@@ -129,13 +143,13 @@ await user.work_items.update(item["id"], due_at=midnight, due_has_time=False)
 
 ## 接口范围
 
-随包契约对应 101 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
+随包契约对应 103 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
 
 ### 在 EMOO 中联调本地智能体
 
 本地智能体开发网关让开发者在 EMOO 对话中测试本机运行的 Agent。开发工具通过未绑定用户的 OAuth 客户端调用 `await api.dev_gateway.capabilities()` 探测目标部署是否支持网关 v1。固定用户 API Key 不支持此功能。
 
-网关单独提供能力探测、创建会话、读取会话、续期和撤销五个操作，不计入上述 101 个操作。注册本地智能体复用智能体创建接口。开发工具负责浏览器授权、保存会话凭据和维护 WebSocket 长连接。完整流程见 EMOO 帮助中心的「本地智能体开发指南」。
+网关单独提供能力探测、创建会话、读取会话、续期和撤销五个操作，不计入上述公开操作。注册本地智能体复用智能体创建接口。开发工具负责浏览器授权、保存会话凭据和维护 WebSocket 长连接。完整流程见 EMOO 帮助中心的「本地智能体开发指南」。
 
 ## 授权与异常
 
