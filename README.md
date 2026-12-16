@@ -102,7 +102,9 @@ asyncio.run(main())
 
 两种方式都需配置 `EMOO_BASE_URL`。公有云用 `https://app.emooai.com`，私有部署保留部署路径前缀。只填根地址，不要附加 `/open-api` 或 `/open-api/v1`。SDK 不读取项目的 `.env`，也不复用 CLI 默认账号。
 
-在获授权的运行环境执行 `python -m emoo check`。**成功只表示工作区可读**，搜索还需要用户身份和相应的数据权限。指定工作区时，先核对部署，再将 `(await api.workspace.get()).workspace_id` 与目标 ID 比较，不一致就停止查询。
+在获授权的运行环境执行 `python -m emoo check`。**成功只表示工作区可读**，搜索还需要用户身份和相应的数据权限。
+
+以下脚本和仓库示例默认查询凭证所属的工作区。若用户指定了工作区，先核对部署，再在搜索前将 `(await api.workspace.get()).workspace_id` 与目标 ID 比较，不一致就停止查询。两种方式的完整校验示例见[接入指引](src/emoo/SKILL.md#真实接入前确认授权与身份)。
 
 **固定用户脚本**使用已绑定的身份。另存以下代码为 `search_live.py`，将关键词换为获准查询的已知测试词，再执行 `python search_live.py`。脚本只输出命中数。已克隆仓库也可执行 `python examples/search.py 已知测试词`。
 
