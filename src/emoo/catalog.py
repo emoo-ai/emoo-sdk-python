@@ -176,19 +176,7 @@ def describe(name: str) -> dict:
             if scheme in schemes:
                 visit({"$ref": f"#/components/securitySchemes/{scheme}"})
     result = deepcopy(result)
-    # 平台已读写工号，原始 Swagger 暂未声明。保留随包快照以供逐文件比对。
     schemas = result["components"].get("schemas", {})
-    for key in ("WsUserInfo", "UpdateWsUserItem", "UpdateWsUserFailedItem"):
-        if key in schemas:
-            schemas[key]["properties"].setdefault("employee_no", {
-                "type": "string", "nullable": True, "maxLength": 100,
-                "description": "成员工号。更新时省略或 null 保留，空字符串清除。",
-            })
-    if "UpdateWsUserFailedItem" in schemas:
-        failure = schemas["UpdateWsUserFailedItem"]["properties"]["failed_type"]
-        if "employee_no_exists" not in failure.get("enum", []):
-            failure.setdefault("enum", []).append("employee_no_exists")
-            failure["description"] = "open_id_not_found 表示成员不存在，employee_no_exists 表示工号已被占用"
     # 旧文档可能只保存了部分元数据。仅补充响应说明，换源请求仍需文件名和大小。
     if "KbFileExtra" in schemas:
         extra = schemas["KbFileExtra"]["properties"]
