@@ -83,3 +83,60 @@ async def test_backend_search_isolates_members():
         assert [c.request.headers["Emoo-User-Id"] for c in route.calls] == [
             "member-a", "member-b", "member-a",
         ]
+
+
+@pytest.fixture
+def skill_search(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    skill = install("codex").read_text(encoding="utf-8")
+    blocks = re.findall(r"```python\n(.*?)```", skill, re.S)
+    code, = [block for block in blocks if "def count_for_member(" in block]
+    script = tmp_path / "skill_search.py"
+    script.write_text(code, encoding="utf-8")
+    return runpy.run_path(str(script))
+
+
+@pytest.mark.parametrize("member", ["member-a", None], ids=["oauth", "api-key"])
+async def test_skill_search_checks_workspace_and_identity(skill_search, member, capsys):
+    async def lookup(session, workspace_id):
+        assert (session.subject, workspace_id) == ("a", 7)
+        return member
+
+    async def count():
+        if member is None:
+            return await skill_search["count_for_key"](api, 7, "手册")
+        return await skill_search["count_for_member"](api, VerifiedSession("a"), lookup, 7, "手册")
+
+    api = Emoo(BASE_URL, api_key="emoo_demo") if member is None else Emoo(BASE_URL, "demo-id", "demo-secret")
+    async with api, respx.mock() as router:
+        if member is not None:
+            router.get(V1 + "/auth/token").respond(200, json=envelope({"access_token": "demo"}))
+        workspace = router.get(V1 + "/workspace")
+        route = router.post(V1 + "/search").respond(200, json=envelope({
+            "total": 9, "current_page": 1, "page_size": 1, "total_pages": 9,
+            "results": [{"id": 1, "title": "示例手册"}],
+        }))
+
+        info = {"company_name": "Demo", "primary_color": "#000"}
+        workspace.respond(200, json=envelope(dict(info, workspace_id=8)))
+        with pytest.raises(PermissionError):
+            await count()
+        assert not route.called
+
+        workspace.respond(200, json=envelope(dict(info, workspace_id=7)))
+        assert await count() == 9
+        assert capsys.readouterr() == ("", "")
+        assert route.call_count == 1
+        assert route.calls.last.request.headers.get("Emoo-User-Id") == member
+        assert body_of(route) == {"keyword": "手册", "page_size": 1}
+
+
+@pytest.mark.parametrize("member", [None, "  "])
+async def test_skill_missing_member_rejected_locally(skill_search, member):
+    async def lookup(session, workspace_id):
+        return member
+
+    async with Emoo(BASE_URL, "demo-id", "demo-secret") as api, respx.mock() as router:
+        with pytest.raises(PermissionError):
+            await skill_search["count_for_member"](api, VerifiedSession("a"), lookup, 7, "手册")
+        assert not router.calls

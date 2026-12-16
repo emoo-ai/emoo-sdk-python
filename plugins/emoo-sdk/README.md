@@ -2,7 +2,7 @@
 
 在一个空项目里说「我想给自己的小工具加个 EMOO 搜索，先用假资料查一下出差规定。」再说「换成年假呢？」。助手会用虚构的员工手册运行 Python 示例。安装插件本身不会安装依赖，也不会连接 EMOO。
 
-需要 Python 3.11+。首次准备环境时可能需要允许助手从包管理器下载 `emoo-sdk` 及其依赖。演示无需公司账号。接入公司数据前，请联系工作区管理员，在可信后端配置凭证。不要将密钥发给助手。
+需要 Python 3.11+。首次准备环境时可能需要允许助手从包管理器下载 `emoo-sdk` 及其依赖。演示无需公司账号。接入公司数据时，优先复用可信后台已有的企业应用授权和成员映射。需要新开通时再联系工作区管理员。不要将密钥发给助手。
 
 ## 安装和更新
 
@@ -34,4 +34,4 @@ claude plugin list
 
 ## Try it in English
 
-Ask the assistant to add EMOO search to your app using a fictional travel policy. Then ask about the leave policy. The assistant uses Python 3.11 or later in your project and may need permission to download the SDK and its dependencies. The script simulates search responses locally. No company account is needed for this example. For real data, work with your administrator and keep credentials on your server.
+Ask the assistant to add EMOO search to your app using a fictional travel policy. Then ask about the leave policy. The assistant uses Python 3.11 or later in your project and may need permission to download the SDK and its dependencies. The script simulates search responses locally. No company account is needed for this example. For real data, reuse your backend’s existing app authorization and member mapping. Contact your workspace administrator if you need new access. Keep credentials on your server.

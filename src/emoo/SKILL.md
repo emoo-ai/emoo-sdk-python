@@ -5,7 +5,7 @@ description: 帮开发者把 EMOO 接到 Python 应用或空项目。支持用�
 
 # 在现有项目接入 EMOO
 
-只问能力时，结合用户场景介绍两三个用法。仅咨询或画界面时不安装依赖。
+只问能力时，结合用户场景介绍两三个用法。仅咨询或画界面时不安装依赖。要查真实资料，先按下文「真实接入前确认授权与身份」选择接入方式。
 
 使用项目的 Python 3.11+ 解释器。先运行 `python -m emoo --version` 核对当前版本。缺包时按项目指定版本从 [PyPI](https://pypi.org/project/emoo-sdk/) 或[官方 Release](https://github.com/emoo-ai/emoo-sdk-python/releases) 安装。已有 `emoo` 命令属于独立 CLI。如需为 Codex 安装指引，可在项目根目录运行 `python -m emoo skill codex`，在同一项目用 `$emoo-sdk` 显式引用。
 
@@ -45,13 +45,43 @@ asyncio.run(main())
 
 ## 真实接入前确认授权与身份
 
-请工作区创建者或管理员在目标工作区左侧栏底部打开「企业管理 → 设置 → 访问令牌」。其他开发者请联系上述角色。由受信任的运行环境注入 `EMOO_BASE_URL` 和以下一组凭证。公有云用 `https://app.emooai.com`，私有部署保留部署路径前缀。根地址不要带 `/open-api` 或 `/open-api/v1`。
+真实搜索先确认按谁的权限查，再写接入代码。优先用项目已有授权。仅凭「自己用」、站点、工作区或浏览器已登录，不能确定程序可用的身份。信息不足时先用日常语言问一句「公司后台已经能认出你对应的 EMOO 成员吗，还是这个工具一直用同一个授权账号查？不清楚也可以，不用发密钥。」已知的条件不再问。
 
-- 固定脚本选「API Key → 创建 API Key」，绑定最小权限用户，Key 仅显示一次，建议设期限。只配置 `EMOO_API_KEY`。用 `async with Emoo.from_env() as api:` 管理客户端，直接 `page = await api.search.search(keyword=keyword, page_size=5)`，只输出 `page.total`。
-- 可信后端选「OAuth 应用 → 创建访问令牌」，将 Client ID 和 Client Secret 分别配置为 `EMOO_CLIENT_ID`、`EMOO_CLIENT_SECRET`。按部署和凭证复用根客户端，每次请求从已验证会话查服务端映射，通过 `api.as_user(verified_open_id)` 搜索。无映射则本地拒绝。不要采用外部传入的 open_id、回退到管理员身份或全局保存用户视图。应用凭证可以代表工作区成员，禁止交给浏览器或不受信任的插件。
-- 仅在获准的环境运行 `python -m emoo check`。它只检查工作区可读。真实搜索另需授权和已知测试词。地址错误时核对网络、部署前缀和根地址。缺少用户身份或 4084 时检查成员映射。权限不足时核实该用户的可见范围。零结果时再核对工作区、测试词和索引状态。
-- 公网使用 HTTPS。显式配置的非本地 HTTP 会告警且明文传输凭证，仅适用于可信隔离网络。不要自动降级。非本地 SSO 保持 HTTPS。
-- 已有 EMOO 登录时安装 sso 可选依赖，使用独立 SSO 凭证。EmooSSO.begin() 的 Login 存在服务端并绑定浏览器，回调一次性取出后 finish(login, code=..., state=...)。每次请求用 await sso.user(api, access_token) 取得核验后的用户视图。验证失败就拒绝访问。退出通知用 verify_logout 校验，按 jti 去重、sid 撤销本地会话。应用自行管理 Cookie 和本地权限。
+- **按登录人查询**。已有企业应用授权和成员映射时，直接复用可信后台，无需新建 Key 或另配单点登录。用 OAuth 根客户端，每次请求从已验证会话查目标工作区的成员，再用 `api.as_user(verified_open_id)` 搜索。仅替换凭证不能让固定账号脚本按登录人查询。没有映射就停止，说明需要后台提供的映射。不要接受前端、命令行或模型指定的成员，不回退到管理员，不全局保存用户视图。
+- **固定账号查询**。确认始终按同一个账号查时，使用绑定该用户的 API Key，直接调用根客户端，不切换身份。需要按登录人查时不能代用。
+- **尚无授权**。仅在需要开通时，请工作区创建者或管理员在目标工作区左侧栏底部打开「企业管理 → 设置 → 访问令牌」。企业后台选「OAuth 应用 → 创建访问令牌」，固定脚本选「API Key → 创建 API Key」，绑定最小权限用户，Key 仅显示一次，建议设期限。
+
+由受信任的运行环境注入 `EMOO_BASE_URL` 和一组凭证。OAuth 用 `EMOO_CLIENT_ID` 和 `EMOO_CLIENT_SECRET`，固定账号用 `EMOO_API_KEY`。公有云用 `https://app.emooai.com`，私有部署保留部署路径前缀。根地址不要带 `/open-api` 或 `/open-api/v1`。应用凭证可以代表工作区成员，禁止交给浏览器或不受信任的插件。
+
+用户指定工作区时，先核对目标部署，再在代码中校验工作区 ID，不符就停止。下面以只查数量为例，只交付适用的那种调用，不添加标题或正文输出。用 `async with Emoo.from_env() as api:` 管理脚本客户端，服务端按部署和凭证复用根客户端。`session` 是后台已验证的会话，`lookup_member` 是项目已有的服务端映射函数。
+
+```python
+async def check_workspace(api, workspace_id):
+    if (await api.workspace.get()).workspace_id != workspace_id:
+        raise PermissionError("授权工作区与目标不符")
+
+
+async def count_for_member(api, session, lookup_member, workspace_id, keyword):
+    verified_open_id = await lookup_member(session, workspace_id)
+    if not verified_open_id or not verified_open_id.strip():
+        raise PermissionError("当前账号没有工作区成员映射")
+    await check_workspace(api, workspace_id)
+    user = api.as_user(verified_open_id)
+    page = await user.search.search(keyword=keyword, page_size=1)
+    return page.total
+
+
+async def count_for_key(api, workspace_id, keyword):
+    await check_workspace(api, workspace_id)
+    page = await api.search.search(keyword=keyword, page_size=1)
+    return page.total
+```
+
+只在获准的可信环境用已知测试词实查。环境未就绪时，交付调用方法并说清缺哪一步，不要求把凭证传给助手。`python -m emoo check` 只检查工作区可读。地址错误时核对网络、部署前缀和根地址。缺少用户身份或 4084 时检查成员映射。权限不足时核实该用户的可见范围。零结果时再核对工作区、测试词和索引状态。
+
+公网使用 HTTPS。显式配置的非本地 HTTP 会告警且明文传输凭证，仅适用于可信隔离网络。不要自动降级。非本地 SSO 保持 HTTPS。
+
+仅当应用使用 EMOO 单点登录时，安装 sso 可选依赖，使用独立 SSO 凭证。EmooSSO.begin() 的 Login 存在服务端并绑定浏览器，回调一次性取出后 finish(login, code=..., state=...)。每次请求用 await sso.user(api, access_token) 取得核验后的用户视图。验证失败就拒绝访问。退出通知用 verify_logout 校验，按 jti 去重、sid 撤销本地会话。应用自行管理 Cookie 和本地权限。
 
 ## 按当前安装版本写代码
 
