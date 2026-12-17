@@ -2,8 +2,11 @@ name: SDK
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  workflow_call:
+    outputs:
+      release_tag:
+        description: 本次通过测试并正式发布的版本
+        value: ${{ jobs.release.outputs.release_tag }}
   workflow_dispatch:
     inputs:
       release_tag:
@@ -71,8 +74,14 @@ jobs:
           python -m pytest -q
 
   release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'emoo-ai/emoo-sdk-python'
+    if: >-
+      github.repository == 'emoo-ai/emoo-sdk-python' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && github.event.repository.visibility == 'public'))
     needs: test
+    outputs:
+      release_tag: ${{ steps.publish.outputs.release_tag }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -86,7 +95,8 @@ jobs:
           name: sdk
           path: dist
       - run: (cd dist && sha256sum -c SHA256SUMS)
-      - run: python3 scripts/release.py
+      - id: publish
+        run: python3 scripts/release.py
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}

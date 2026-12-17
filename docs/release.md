@@ -22,14 +22,14 @@ python scripts/assets.py
 ## 发布正式版本
 
 1. 在 PR 中将 `pyproject.toml` 的版本更新为尚未使用的 `X.Y.Z`。如果当前版本尚未发布，可沿用它。版本号与提交数量无关。
-2. PR 和普通 main 更新只构建和测试。检查 Python 3.11 和 3.13 的测试结果，下载并检查构建产物。构建包中应只含可公开的文件。
-3. 在官方仓库的 Actions → SDK → Run workflow 选择 main，输入与项目版本完全一致的标签（如 `v0.1.5`），并确认仓库当前可见性。公开仓库请选择 public。发布会使用该仓库的可见性，工作流不会修改仓库访问设置。
-4. 手动运行会重新构建和测试。发布前核对目标仓库、分支、当前提交、可见性和版本。已有标签必须指向同一提交。失败后，若 main 未变化，可重跑以补齐草稿。已发布版本不会被覆盖。
-5. 核对 GitHub Release 中的 wheel、源码包、技能包和 `SHA256SUMS`。出现问题时回退到上一个已验证版本，通过新 PR 发布修复版，保留原标签。
+2. PR 只构建和测试。合并到官方公开仓库 main 后，Actions 中的 **Publish to PyPI** 调用 **SDK**，构建 wheel、源码包、技能包和校验和。Python 3.11 和 3.13 都通过后，先创建 GitHub 正式版，再将同一份 wheel 和源码包上传 PyPI。只有上传作业能申请 PyPI 短期凭据。
+3. 仅改文档或插件时无需递增 SDK 版本。沿用已发布版本的后续提交只运行检查，跳过发布。已发布版本不会被覆盖，版本回退、标签冲突或发布前 main 有更新时会停止。合并前请确认包内只含公开文件。
+4. 发布中断且 main 未变化时，重跑整个工作流可补齐草稿或缺失的 PyPI 文件。也可在 **SDK** 的 Run workflow 选择 main，确认仓库可见性并输入项目标签（如 `v0.1.12`）单独补发 GitHub Release，再按下节补发 PyPI。
+5. 核对正式版附件和 `SHA256SUMS`。若版本有问题，使用上一个验证通过的版本，通过新 PR 发布修复版，保留原标签。
 
-## 发布到 PyPI
+## 配置和单独补发 PyPI
 
-GitHub Release 和 PyPI 分两次手动发布。先检查正式 Release，确认 main 仍指向该标签的提交。不要将账号密码或长期 API 令牌写入仓库。
+常规发布无需手动触发。单独补发前确认 main 仍指向正式标签的提交。不要将账号密码或长期 API 令牌写入仓库。
 
 1. 第一次发布时，在 [PyPI 发布设置](https://pypi.org/manage/account/publishing/) 添加 GitHub 待发布项目。项目名为 `emoo-sdk`，所有者为 `emoo-ai`，仓库为 `emoo-sdk-python`，工作流文件名为 `pypi.yml`，环境为 `pypi`。已有项目应在该项目的 Publishing 页面管理授权。
 2. 在公开仓库的 Actions → Publish to PyPI → Run workflow 选择 main，输入同一正式版本标签。准备任务只读下载原始 wheel 和源码包，并核对标签、GitHub 附件摘要和 SHA256SUMS。已在 PyPI 发布且摘要相同的文件会跳过，同名文件摘要冲突时停止。

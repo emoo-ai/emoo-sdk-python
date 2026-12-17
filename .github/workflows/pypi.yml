@@ -1,5 +1,7 @@
 name: Publish to PyPI
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -11,8 +13,18 @@ permissions: {}
 concurrency: pypi-publish
 
 jobs:
+  sdk:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/sdk.yml
+    permissions:
+      contents: write
+
   prepare:
+    needs: sdk
     if: >-
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       (needs.sdk.result == 'success' && needs.sdk.outputs.release_tag != '')) &&
       github.repository == 'emoo-ai/emoo-sdk-python' &&
       github.ref == 'refs/heads/main' &&
       github.event.repository.visibility == 'public'
@@ -29,7 +41,7 @@ jobs:
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ needs.sdk.outputs.release_tag || inputs.release_tag }}
         run: |
           python3 scripts/prepare_pypi.py
           if compgen -G 'dist/*' >/dev/null; then
@@ -45,7 +57,10 @@ jobs:
 
   publish:
     needs: prepare
-    if: needs.prepare.outputs.pending == 'true'
+    # 手动补发会跳过 sdk，显式检查负责核验附件的 prepare 作业。
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      needs.prepare.outputs.pending == 'true'
     runs-on: ubuntu-24.04
     environment: pypi
     permissions:
