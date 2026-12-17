@@ -62,9 +62,20 @@ python -m emoo --version
 python -m emoo schema searchDocs
 ```
 
-确认 SDK 版本，再看搜索契约中的 `python_methods`，应包含 `search.search`。安装后可离线查契约和运行模拟搜索。无需克隆仓库或配置企业凭证。
+确认 SDK 版本，再看搜索契约中的 `python_methods`，应包含 `search.search`。安装后可离线运行以下示例，无需克隆仓库或配置企业凭证。
 
-将以下代码保存为 `search_demo.py`，执行 `python search_demo.py`。预期输出 `模拟命中 1 条`。模拟只验证 SDK 的调用和结果解析。此处的占位 Key 无需替换，HTTP 拦截仅用于独立演示脚本。
+**换词搜索虚构文档**　前两行从 SDK 导出并解压示例包，只需运行一次。`workbuddy` 是导出选项，无需安装 WorkBuddy 或登录技能市场。
+
+```bash
+python -m emoo skill workbuddy
+python -m zipfile -e emoo-sdk.zip .
+python emoo-sdk/scripts/search_demo.py 出差
+python emoo-sdk/scripts/search_demo.py 年假
+```
+
+查「出差」会看到《出差规定》和《公司报销制度》，换成「年假」会看到《年假申请指南》。每次输出末尾的空结果和错误提示都是模拟场景。
+
+**查看 Python 调用**　将以下代码保存为项目根目录的 `search_demo.py`，执行 `python search_demo.py`。这段代码固定返回《示例手册》，换词也会输出 `模拟命中 1 条`。占位 Key 无需替换，HTTP 拦截仅用于独立演示脚本。
 
 ```python
 import asyncio
