@@ -3,7 +3,7 @@
   "info": {
     "title": "emoo 对话能力 OpenAPI",
     "version": "2.2.0",
-    "description": "AI 对话接口：创建对话、查询对话列表、发送消息、会话管理（历史/改名/删除）、停止生成、消息反馈、工具调用详情、审批卡操作、生成文件下载。\n\n- `POST /chat`：创建对话（可指定标题）\n- `GET /chat`：分页查询对话列表\n- `POST /chat/messages`：发送消息，支持 `stream=true` 走 SSE 流式响应或一次性返回\n- `POST /chat/agent-messages`：Agent 主动推送消息（服务间调用）\n- `GET /chat/{chat_id}/messages`：会话历史消息（二维分组）\n- `PUT /chat/{chat_id}` / `DELETE /chat/{chat_id}` / `POST /chat/batch-delete`：会话改名/删除/批量删除\n- `POST /chat/generation/stop`：停止生成\n- `POST /chat/{chat_id}/messages/{message_id}/feedback`：消息点赞/点踩\n- `GET /chat/messages/{message_id}/tool-calls`：工具调用详情\n- `POST /chat/approvals/{approval_id}/decide` / `revise`：审批卡决策/修订\n- `GET /chat/generated-files/download`：生成文件下载\n\nSSE 事件类型：`status` / `message_id` / `token` / `done` / `error`。",
+    "description": "AI 对话接口：创建对话、查询对话列表、发送消息、会话管理（历史/改名/删除）、停止生成、消息反馈、工具调用详情、审批卡操作、生成文件下载。\n\n- `POST /chat`：创建对话（可指定标题）\n- `GET /chat`：分页查询对话列表\n- `POST /chat/messages`：发送消息，支持 `stream=true` 走 SSE 流式响应或一次性返回\n- `POST /chat/agent-messages`：Agent 主动推送消息（服务间调用）\n- `GET /chat/{chat_id}/messages`：会话历史消息（二维分组）\n- `PUT /chat/{chat_id}` / `DELETE /chat/{chat_id}` / `POST /chat/batch-delete`：会话改名/删除/批量删除\n- `POST /chat/generation/stop`：停止生成\n- `POST /chat/{chat_id}/messages/{message_id}/feedback`：消息点赞/点踩\n- `GET /chat/messages/{message_id}/tool-calls`：工具调用详情\n- `POST /chat/approvals/{approval_id}/decide` / `revise`：审批卡决策/修订，`POST /chat/approvals/{approval_id}/options` 查询候选项\n- `GET /chat/generated-files/download`：生成文件下载\n\nSSE 事件类型：`status` / `message_id` / `token` / `done` / `error`。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
   "servers": [
@@ -117,7 +117,7 @@
           },
           "approval_request": {
             "type": "object",
-            "description": "可选审批卡事件体（单对象），字段与回合内 `approval_request` 事件完全一致（approval_id / title / summary / ttl_seconds / callback_member_id_format / fields / actions / supersedes …，见审批协议文档 §1）。落卡复用回合内逻辑：在目标会话里落 1 张卡 = 1 条 assistant 消息，不建待办；卡即消息，不能再带 content / files；必须同时显式传 ws_agent_key。浅校验不过或 approval_id 全局重复整条拒收 4015（data.reason=approval_request_invalid|approval_request_duplicate，invalid 附 data.detail），不产生任何副作用。提醒/重推同一张卡不要再带 approval_request（卡已在会话里，重复会 4015）。新对接一律填 `callback_member_id_format: open_id`（选人字段成员用 open_id；缺省为旧数字协议仅存量兼容）。选人字段（member / role / audience，含表格列）可选 `candidates` 候选范围：不写 = 不限；member / audience 为 {open_ids|ws_user_ids, ws_group_ids} 两键齐全，可选 = 指定成员 ∪ 指定角色当前成员（member 实时展开）/ 两键分池（audience 不展开）；role 为 ws_group id 数组。写了 candidates 则 value 预填也须在候选内（发卡时拒收 4015），用户决策时按当前候选集校验（4230 approval_field_values_invalid）。详见协议文档 §1.3.2",
+            "description": "可选审批卡事件体（单对象），字段与回合内 `approval_request` 事件完全一致（approval_id / title / summary / ttl_seconds / callback_member_id_format / fields / actions / supersedes …，见审批协议文档 §1）。顶层或表格中的可编辑 select 可设 remote=true 和 depends_on，须先支持 approval_options 回调。静态 select 可用 display=dropdown 强制下拉。落卡复用回合内逻辑：在目标会话里落 1 张卡 = 1 条 assistant 消息，不建待办；卡即消息，不能再带 content / files；必须同时显式传 ws_agent_key。浅校验不过或 approval_id 全局重复整条拒收 4015（data.reason=approval_request_invalid|approval_request_duplicate，invalid 附 data.detail），不产生任何副作用。提醒/重推同一张卡不要再带 approval_request（卡已在会话里，重复会 4015）。新对接一律填 `callback_member_id_format: open_id`（选人字段成员用 open_id；缺省为旧数字协议仅存量兼容）。选人字段（member / role / audience，含表格列）可选 `candidates` 候选范围：不写 = 不限；member / audience 为 {open_ids|ws_user_ids, ws_group_ids} 两键齐全，可选 = 指定成员 ∪ 指定角色当前成员（member 实时展开）/ 两键分池（audience 不展开）；role 为 ws_group id 数组。写了 candidates 则 value 预填也须在候选内（发卡时拒收 4015），用户决策时按当前候选集校验（4230 approval_field_values_invalid）。详见协议文档 §1.3.2",
             "example": { "approval_id": "appr_9f3k2x8q", "title": "创建采购单", "summary": "共 3 项明细", "ttl_seconds": 3600, "fields": [] }
           },
           "ws_agent_key": { "type": "string", "maxLength": 100, "description": "带 approval_request 时必填：执行方 agent 的 ws_agent_key，必须与会话最近一条 agent 消息的归属一致（卡确认后的回调对象不能靠推断），不一致返回 4015（data.reason=ws_agent_key_mismatch）" }
@@ -272,6 +272,69 @@
           "data": { "type": "array", "items": { "$ref": "#/components/schemas/ToolCall" } }
         }
       },
+      "ApprovalOptionValue": {
+        "description": "远程选项 ID 或依赖值。超出浏览器安全整数范围的 ID 必须以字符串传递。",
+        "oneOf": [
+          { "type": "string", "minLength": 1, "pattern": "\\S" },
+          { "type": "number", "minimum": -9007199254740991, "maximum": 9007199254740991 }
+        ]
+      },
+      "ApprovalOption": {
+        "type": "object",
+        "required": ["value", "label"],
+        "properties": {
+          "value": { "$ref": "#/components/schemas/ApprovalOptionValue" },
+          "label": { "type": "string", "minLength": 1 },
+          "color": { "type": "string", "pattern": "^#[a-fA-F0-9]{6}$" }
+        }
+      },
+      "QueryApprovalOptionsRequest": {
+        "type": "object",
+        "required": ["field_key"],
+        "not": {
+          "required": ["values"],
+          "anyOf": [{ "required": ["keyword"] }, { "required": ["page"] }, { "required": ["page_size"] }]
+        },
+        "properties": {
+          "field_key": { "type": "string", "minLength": 1, "description": "审批卡上的远程选择字段键或表格字段键" },
+          "column_key": { "type": "string", "minLength": 1, "description": "仅查询表格时提供，对应表内的远程选择列。示例为 field_key=items、column_key=process。" },
+          "dependencies": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/ApprovalOptionValue" }, "description": "只传 depends_on 声明的同卡字段当前值，未声明时省略。顶层只读值取自快照。表格列引用 row.列键 或 form.字段键，并保留前缀。只读同行依赖须传固定行的原值。" },
+          "keyword": { "type": "string", "maxLength": 200, "default": "" },
+          "page": { "type": "integer", "minimum": 1, "default": 1 },
+          "page_size": { "type": "integer", "minimum": 1, "maximum": 50, "default": 50 },
+          "values": { "type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": { "$ref": "#/components/schemas/ApprovalOptionValue" }, "description": "按 ID 精确回显，与 keyword、page、page_size 互斥。仅返回当前可选项。" }
+        }
+      },
+      "QueryApprovalOptionsResponse": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/QueryApprovalOptionsSuccess" },
+          {
+            "type": "object",
+            "required": ["code", "message", "data"],
+            "properties": {
+              "code": { "type": "integer", "not": { "enum": [200] } },
+              "message": { "type": "string" },
+              "data": { "type": "object", "nullable": true, "description": "业务错误详情。可能包含 reason 或已决策卡片的状态，也可能为空。" }
+            }
+          }
+        ]
+      },
+      "QueryApprovalOptionsSuccess": {
+        "type": "object",
+        "required": ["code", "message", "data"],
+        "properties": {
+          "code": { "type": "integer", "enum": [200] },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "required": ["options", "has_more"],
+            "properties": {
+              "options": { "type": "array", "maxItems": 50, "items": { "$ref": "#/components/schemas/ApprovalOption" } },
+              "has_more": { "type": "boolean" }
+            }
+          }
+        }
+      },
       "DecideApprovalRequest": {
         "type": "object",
         "properties": {
@@ -294,6 +357,8 @@
           "decided_at": { "type": "string", "format": "date-time", "nullable": true },
           "expires_at": { "type": "string", "format": "date-time" },
           "field_values": { "type": "object", "nullable": true },
+          "selected_table_options": { "type": "object", "description": "批准时核验的表格选项。按表字段键和最终行序保存每列的选项数组。没有时省略。", "additionalProperties": { "type": "array", "items": { "type": "object", "additionalProperties": { "type": "array", "items": { "$ref": "#/components/schemas/ApprovalOption" } } } } },
+          "selected_options": { "type": "object", "description": "批准时核验的远程选项，按字段键保存，用于历史回显。无选项时省略。", "additionalProperties": { "type": "array", "items": { "$ref": "#/components/schemas/ApprovalOption" } } },
           "execution": { "type": "object", "nullable": true, "description": "同步执行结果（仅 decide 响应携带）" }
         }
       },
@@ -786,6 +851,39 @@
         }
       }
     },
+    "/chat/approvals/{approval_id}/options": {
+      "parameters": [
+        { "name": "approval_id", "in": "path", "required": true, "schema": { "type": "string" } }
+      ],
+      "post": {
+        "tags": ["对话能力"],
+        "summary": "查询审批卡远程选项",
+        "description": "以审批人身份查询本人待处理卡的候选项。平台同步请求发卡 Agent 的 approval_callback_url，只读，不触发决策。切换依赖字段后应清空旧选择并从第一页重查。",
+        "operationId": "queryApprovalOptions",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/QueryApprovalOptionsRequest" },
+              "example": { "field_key": "process_id", "keyword": "焊", "dependencies": { "drawing_no": "A12001" } }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（200）或业务错误。4231 非本人或卡不存在，4228 已决策，4229 已过期，4015 参数或依赖不合法，4230 候选服务不可用或响应无效。",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/QueryApprovalOptionsResponse" },
+                "example": { "code": 200, "message": "success", "data": { "options": [{ "value": "P001", "label": "激光焊接" }], "has_more": false } }
+              }
+            }
+          },
+          "401": { "description": "认证失败（4084）", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } } },
+          "400": { "description": "字段或分页参数无效", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } }
+        }
+      }
+    },
     "/chat/approvals/{approval_id}/decide": {
       "parameters": [
         { "name": "approval_id", "in": "path", "required": true, "schema": { "type": "string" }, "description": "审批卡 ID（来自消息 approval.approval_id）" }
@@ -806,7 +904,7 @@
         },
         "responses": {
           "200": {
-            "description": "成功（code=200）或业务错误。可能错误码：\n- 4231 approval_not_found（卡片不存在或非本人审批，不区分原因）\n- 4228 approval_already_decided（卡片已决策，data 携带当前 status/action）\n- 4229 approval_expired（卡片已过期）\n- 4230 approval_field_values_invalid（表单字段值非法，data.reason 说明）\n- 4015 invalid_params（action_key 缺失或不在卡片动作快照中）",
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4231 approval_not_found（卡片不存在或非本人审批，不区分原因）\n- 4228 approval_already_decided（卡片已决策，data 携带当前 status/action）\n- 4229 approval_expired（卡片已过期）\n- 4230 approval_field_values_invalid（表单字段值非法，data.reason 说明，可附 field_key、row_index（从 0 开始的提交行序）、column_key）\n- 4015 invalid_params（action_key 缺失或不在卡片动作快照中）",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/DecideApprovalResponse" },

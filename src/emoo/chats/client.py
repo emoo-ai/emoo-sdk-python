@@ -13,7 +13,7 @@ swagger v1.3.0 新增（首页外皮定制）：
 - `stop_generation`：流式回答取消生成（幂等）
 - `set_feedback`：消息点赞/点踩/取消
 - `tool_calls`：消息工具调用详情（执行过程的工具卡片还原；回答下方的结果卡读 `history` 的 `ChatMessage.results`）
-- `decide_approval` / `revise_approval`：审批卡决策/修订
+- `query_approval_options` / `decide_approval` / `revise_approval`：审批卡选项查询、决策、修订
 - `download_generated_file`：生成文件下载（二进制流，文件随会话长期保留）
 
 服务身份主动推送使用 call("addAgentMessage", body=...)。
@@ -35,7 +35,9 @@ from typing import Any, AsyncIterator, Literal
 
 from .._base import segment, EmooError
 from .types import (
+    ApprovalOptionsPage,
     ApprovalState,
+    _validate_option_id,
     ChatHistoryPage,
     ChatInfo,
     ChatListResult,
@@ -256,6 +258,65 @@ class ChatsAPI:
             "GET", f"{_CHAT_PATH}/messages/{segment(message_id)}/tool-calls"
         )
         return [ToolCall.model_validate(tc) for tc in raw]
+
+    async def query_approval_options(
+        self,
+        approval_id: str,
+        *,
+        field_key: str,
+        column_key: str | None = None,
+        dependencies: dict[str, str | int | float] | None = None,
+        keyword: str | None = None,
+        page: int | None = None,
+        page_size: int | None = None,
+        values: list[str | int | float] | None = None,
+    ) -> ApprovalOptionsPage:
+        """查询本人待审批卡上 remote=true 的 select 候选，不提交决策。
+
+        表格列传 field_key=表字段键、column_key=列键，依赖名保留 row. 或
+        form. 前缀。顶层选择不传 column_key。dependencies 只传 depends_on
+        声明的字段及当前值。默认查第一页，每页 1–50 项，默认 50 项。
+        keyword 最多 200 字符，支持空串。回显时改传 values（1–50 个不同的
+        选项值），不能同时指定关键词或分页参数。选项 ID 和依赖值的数值
+        绝对值不能超过 9007199254740991，长数字 ID 从源头使用字符串。
+        """
+        if not isinstance(field_key, str) or not field_key.strip():
+            raise ValueError("field_key 不能为空")
+        body: dict[str, Any] = {"field_key": field_key}
+        if column_key is not None:
+            if not isinstance(column_key, str) or not column_key.strip():
+                raise ValueError("column_key 不能为空")
+            body["column_key"] = column_key
+        if dependencies is not None:
+            for value in dependencies.values():
+                _validate_option_id(value)
+            body["dependencies"] = dependencies
+        if values is None:
+            if keyword is not None and (not isinstance(keyword, str) or len(keyword) > 200):
+                raise ValueError("keyword 必须是最多 200 个字符的字符串")
+            if page is not None and (type(page) is not int or page < 1):
+                raise ValueError("page 必须是正整数")
+            if page_size is not None and (type(page_size) is not int or not 1 <= page_size <= 50):
+                raise ValueError("page_size 必须是 1 到 50 的整数")
+            body.update(
+                keyword="" if keyword is None else keyword,
+                page=1 if page is None else page,
+                page_size=50 if page_size is None else page_size,
+            )
+        else:
+            if keyword is not None or page is not None or page_size is not None:
+                raise ValueError("values 不能与 keyword、page 或 page_size 同时使用")
+            if not isinstance(values, list) or not 1 <= len(values) <= 50:
+                raise ValueError("values 必须是包含 1 到 50 个选项 ID 的数组")
+            for value in values:
+                _validate_option_id(value)
+            if len(set(values)) != len(values):
+                raise ValueError("values 中的选项 ID 不能重复")
+            body["values"] = values
+        raw = await self._request(
+            "POST", f"{_CHAT_PATH}/approvals/{segment(approval_id)}/options", json=body
+        )
+        return ApprovalOptionsPage.model_validate(raw)
 
     async def decide_approval(
         self,

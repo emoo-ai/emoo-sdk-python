@@ -11,9 +11,9 @@ message_id 是整数串，status/error 可是 JSON，caller 按事件类型自�
 """
 
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 __all__ = [
     "ChatInfo",
@@ -25,6 +25,8 @@ __all__ = [
     "RefFileInfo",
     "AgentBrief",
     "ToolCall",
+    "ApprovalOption",
+    "ApprovalOptionsPage",
     "ApprovalState",
     "ReviseUpdate",
     "ReviseResult",
@@ -106,6 +108,30 @@ class AgentBrief(BaseModel):
     is_custom: bool | None = None
 
 
+def _validate_option_id(value: Any) -> str | int | float:
+    # 在 JSON 进入浏览器前拦住精度丢失，不能把已舍入的数字自动转成字符串。
+    if isinstance(value, str) and value.strip():
+        return value
+    if type(value) in (int, float) and abs(value) <= 2**53 - 1:
+        return value
+    raise ValueError("审批选项和依赖值须为非空字符串或绝对值不超过 9007199254740991 的有限数值，长数字 ID 请传字符串")
+
+
+class ApprovalOption(BaseModel):
+    """审批选项。展示 label，提交时保留 value 的原始类型。"""
+
+    value: Annotated[str | int | float, BeforeValidator(_validate_option_id)]
+    label: str
+    color: str | None = None
+
+
+class ApprovalOptionsPage(BaseModel):
+    """待审批卡的远程候选项。has_more 为真时可以继续查询下一页。"""
+
+    options: list[ApprovalOption]
+    has_more: bool
+
+
 class ApprovalState(BaseModel):
     """审批卡状态（decide 响应 / 卡片消息内嵌状态，chat swagger 2.0.0 起
     ChatMessage.approval $ref 本结构）。
@@ -116,6 +142,9 @@ class ApprovalState(BaseModel):
     进度）；executor_type ∈ webhook/internal（webhook=协议 v1 卡（外部
     agent），internal=内部工具意图卡）。均保持字符串透传。`execution` 仅
     decide 响应携带（同步执行结果，结构未定义 → dict）。
+    `selected_options` 按字段键保存批准时核验的顶层选项。表格选项存放在
+    `selected_table_options[表字段键][行下标][列键]`，与 field_values 行序相同。
+    旧卡这两个属性均可为 None。
     """
 
     approval_id: str | None = None
@@ -128,6 +157,8 @@ class ApprovalState(BaseModel):
     decided_at: datetime | None = None
     expires_at: datetime | None = None
     field_values: dict[str, Any] | None = None
+    selected_options: dict[str, list[ApprovalOption]] | None = None
+    selected_table_options: dict[str, list[dict[str, list[ApprovalOption]]]] | None = None
     execution: dict[str, Any] | None = None
 
 

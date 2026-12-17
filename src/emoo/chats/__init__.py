@@ -7,6 +7,8 @@ re-export DTO 和 API class，caller 用 `from emoo.chats import ...`；
 from .client import ChatsAPI
 from .types import (
     AgentBrief,
+    ApprovalOption,
+    ApprovalOptionsPage,
     ApprovalState,
     ChatHistoryPage,
     ChatInfo,
@@ -32,6 +34,8 @@ __all__ = [
     "RefFileInfo",
     "AgentBrief",
     "ToolCall",
+    "ApprovalOption",
+    "ApprovalOptionsPage",
     "ApprovalState",
     "ReviseUpdate",
     "ReviseResult",
