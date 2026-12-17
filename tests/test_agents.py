@@ -83,6 +83,8 @@ def test_webhook_schema_includes_approval_callbacks(operation):
     assert {"ApprovalRequest", "ApprovalDecisionCallback", "ApprovalOptionsCallback"} <= schemas.keys()
     assert schemas["ApprovalField"]["properties"]["remote"]["type"] == "boolean"
     assert "layout" not in schemas["ApprovalRequest"]["required"]
+    assert "group_id" not in schemas["ApprovalRequest"]["required"]
+    assert schemas["ApprovalRequest"]["properties"]["group_id"]["maxLength"] == 128
     assert schemas["ApprovalRequest"]["properties"]["layout"]["$ref"].endswith("/ApprovalLayout")
     assert {"desktop", "mobile", "sections"} == schemas["ApprovalLayout"]["properties"].keys()
     assert {"precision", "max_rows", "row_layout", "aggregates"} <= schemas["ApprovalField"]["properties"].keys()

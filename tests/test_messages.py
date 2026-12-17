@@ -681,7 +681,8 @@ async def test_data_not_found_user_raises() -> None:
 
 
 @pytest.mark.asyncio
-async def test_push_agent_with_approval_request() -> None:
+@pytest.mark.parametrize("grouped", [False, True], ids=["legacy", "grouped-form"])
+async def test_push_agent_with_approval_request(grouped) -> None:
     """v2.6.0：agent 消息可携带 approval_request——卡与待办一步推送，
     content 可省（emoo 用卡 summary 当待办摘要），响应回 approval_id。"""
     client = _client()
@@ -696,6 +697,16 @@ async def test_push_agent_with_approval_request() -> None:
         ],
         "callback_member_id_format": "open_id",
     }
+    if grouped:
+        card_event.update({
+            "group_id": "batch-1",
+            "layout": {"desktop": [["customer_company", "deadline"]]},
+            "rules": [{"effect": "remote"}],
+            "actions": [
+                {"key": "submit", "label": "提交", "decision": "approve", "confirm": "确认提交？"},
+                {"key": "cancel", "label": "取消", "decision": "reject"},
+            ],
+        })
     with respx.mock(base_url=BASE_URL) as router:
         route = router.post("/open-api/v1/message").mock(
             return_value=httpx.Response(

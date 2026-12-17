@@ -120,6 +120,8 @@ layout = {"sections": [
 - 表格列用 `weight` 设置相对宽度。表格字段可设 `row_layout={"mobile":[["name"],["qty","unit"]],"summary":["name","qty"]}`。用 `aggregates=[{"column":"qty","op":"sum"}]` 合计数字或用 `count` 统计非空项。执行前按业务终值自行计算。
 - 可增删表格的 `min_rows` 统计非空行，`max_rows` 限制总行数，`allow_duplicate=True` 可复制可编辑值，排除文件。固定表用 `rows_editable=False`。隐藏和折叠不同，折叠仍校验。
 
+**一次确认还是分别确认**　整张报工单一起提交用一张卡的表格。每个订单都可单独退回时，用多张卡，每张用新的 `approval_id`，同一批给 `ApprovalCard` 传相同的 `group_id`（1–128 字符）。同一会话同一 Agent 连续发出的同组卡可以折叠，逐张决策。若同一条模板审批流需要保留多张待处理卡，在该流设置 `auto_supersede=False`。旧卡省略组号即可。分组不改变待办、替换或回调语义。
+
 ## 审批条件、拒绝原因和业务检查
 
 单个条件控制显隐时继续用字段 `when`。多条件才用卡片的 `rules`。例如，已有可编辑字段 `qty`、`note`、`start`、`end`、`reason` 时，可以把下面两个参数传给 `ApprovalCard`。
