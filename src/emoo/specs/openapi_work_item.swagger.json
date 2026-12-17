@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "emoo 工作项 OpenAPI",
-    "version": "2.7.0",
+    "version": "2.8.0",
     "description": "统一工作项：首页待办与消息已合并，自建 TODO 与外部系统推送的消息在同一个列表里管理。\n\n**两类入口**：\n\n- **个人管理**（`/work_item*`）：操作调用者本人的工作项与 Tag。内容层（content / due_at / 删除）仅 `self` 来源可操作，推送项传入会被拒绝（4015）；态度层（标签 / 状态 / 稍后提醒）全来源可操作。私人数据——仅操作当前认证用户本人（access_token 或 API Key 绑定用户）的数据，不接受 user 标识入参。\n- **消息推送与回调**（`/message*`）：外部系统给工作区用户推送消息，落地为 `source=push` 的工作项并实时提醒；带 `thread_key` 幂等（同 key 重推刷新内容并浮回，**重推即复活**——已核销/勾掉的条目重推后回到待处理），支持 `DELETE /message` 单条删除及 `DELETE /message/batch` 批量删除失效推送待办（每条按 thread_key + 收件人配对，不记完成；1～50 条，逐项返回结果、每项独立事务、不整体原子，每次批量请求消耗 1 次请求额度）；配套三件套：`POST /message/batch` 批量推送（≤50 条/次，逐条校验落库、逐条返回结果，不整体原子，每次请求消耗 1 次请求额度）、`POST /message/status` 按 `thread_keys`（≤100）批量核销/复活、`POST /message/status/query` 对账查询（返回各收件人 status/has_read/done_source，`done_source` 区分源侧核销与用户个人勾掉）。\n\n**权限**：OAuth Client（服务身份）默认放行——client 归属 workspace 即可，无需用户身份与 WS_MESSAGE ADD；API Key 调用需绑定用户具备 WS_MESSAGE ADD 权限；限流（429/4154）对两类身份均生效。\n\n**时间字段**：入参一律 ISO 8601，带偏移量按绝对时刻解析（`Z`=UTC、`+08:00`=北京时间），建议始终带偏移量；不带偏移量按服务器时区（Asia/Shanghai）解释，不建议。响应中的时间字段统一 UTC（`Z` 或 `+00:00` 后缀，二者等价）。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
@@ -257,7 +257,7 @@
               "agent_message_info": { "$ref": "#/components/schemas/AgentMessageInfo" },
               "approval_request": {
                 "type": "object",
-                "description": "可选审批卡事件体（单对象，仅 agent 类型），字段与回合内 `approval_request` 事件完全一致（approval_id / title / summary / ttl_seconds / fields / actions / supersedes …，见审批协议文档 §1）。顶层或表格中的可编辑 select 可设 remote=true 和 depends_on，须先支持 approval_options 回调。静态 select 可用 display=dropdown 强制下拉。落卡复用回合内逻辑：在收件人与该 agent 的会话里落 1 张卡 = 1 条 assistant 消息（新建或沿用 chat_id 指定的会话），待办照常落并指向该会话——首页只显示摘要，进入会话才渲染卡、在卡上决策。不能再带 files；浅校验不过或 approval_id 全局重复整条拒收 4015（data.reason=approval_request_invalid|approval_request_duplicate，invalid 附 data.detail），不落待办、不落卡。normal 类型带卡返回 4015（data.reason=approval_request_requires_agent）。提醒/重推同一张卡不要再带 approval_request（卡已在会话里，重复会 4015）",
+                "description": "可选审批卡事件体（单对象，仅 agent 类型），字段与回合内 `approval_request` 事件完全一致（approval_id / title / summary / ttl_seconds / fields / actions / supersedes …，见审批协议文档 §1）。可选 layout、字段约束、row_layout、aggregates、rules 与动作配置见 Agent 的 ApprovalRequest。同一 Agent 在同会话连续发出的卡可用 group_id 分组展示，仍需逐卡发出并使用不同 approval_id。启用 remote 规则前须支持 approval_validate 只读验证。顶层或表格中的可编辑 select 可设 remote=true 和 depends_on，须先支持 approval_options 回调。静态 select 可用 display=dropdown 强制下拉。落卡复用回合内逻辑：在收件人与该 agent 的会话里落 1 张卡 = 1 条 assistant 消息（新建或沿用 chat_id 指定的会话），待办照常落并指向该会话——首页只显示摘要，进入会话才渲染卡、在卡上决策。不能再带 files；浅校验不过或 approval_id 全局重复整条拒收 4015（data.reason=approval_request_invalid|approval_request_duplicate，invalid 附 data.detail），不落待办、不落卡。normal 类型带卡返回 4015（data.reason=approval_request_requires_agent）。提醒/重推同一张卡不要再带 approval_request（卡已在会话里，重复会 4015）",
                 "example": { "approval_id": "appr_9f3k2x8q", "title": "创建采购单", "summary": "共 3 项明细", "ttl_seconds": 3600, "fields": [] }
               }
             },

@@ -84,6 +84,46 @@ async def count_for_key(api, workspace_id, keyword):
 - `ws_users.disable(open_ids)`、`ws_users.enable(open_ids)` 和 `ws_users.remove(open_ids)` 只影响当前工作区，移出后保留平台账号。角色用 `ws_groups.batch_create`、`ws_groups.batch_update` 和 `ws_groups.batch_delete`。仅移出角色用 `ws_groups.batch_remove_members`，保留成员资格。
 - 私有化重置密码用 `ws_users.reset_password` 或 `ws_users.batch_reset_password`，仅限平台管理员用本人创建且绑定自己的 API Key 操作同一工作区的其他成员，会使目标账号所有工作区的登录会话失效。初始密码和新密码由可信运行环境逐人注入，禁止向助手提供密码或管理员密钥，不记录请求体。禁用、移出、删除和重置前须核实用户明确授权的范围。
 
+## 审批表单布局和明细
+
+先确认目标平台和模板支持新字段。简单单据省略布局。需要分端时用字段 key 排列，每个子数组是一行。用 `layout={"desktop":[[{"key":"name","weight":2},"qty"]],"mobile":[["name"],["qty"]]}` 让 PC 共用一行，手机分两行。分区时改用下面的写法，每个字段只归属一个区。把参数传入模板的 `ApprovalCard`。
+
+```python
+layout = {"sections": [
+    {"title": "基本信息", "desktop": [["name", "qty"]], "mobile": [["name"], ["qty"]]},
+    {"title": "补充材料", "fields": ["note", "files"], "collapsible": True, "collapsed": True},
+]}
+```
+
+- 文本长说明用 `multiline=True`，输入引导用 `placeholder`、`help_text`。文本和数字的 `prefix`、`suffix` 只展示。整数用 `precision=0`，金额可用 `precision=2, step=0.01`。日期的 `min`、`max` 与值同格式，datetime 只用于顶层，精确到分钟。
+- 表格列用 `weight` 设置相对宽度。表格字段可设 `row_layout={"mobile":[["name"],["qty","unit"]],"summary":["name","qty"]}`。用 `aggregates=[{"column":"qty","op":"sum"}]` 合计数字或用 `count` 统计非空项。执行前按业务终值自行计算。
+- 可增删表格的 `min_rows` 统计非空行，`max_rows` 限制总行数，`allow_duplicate=True` 可复制可编辑值，排除文件。固定表用 `rows_editable=False`。隐藏和折叠不同，折叠仍校验。
+
+**一次确认还是分别确认**　整张报工单一起提交用一张卡的表格。每个订单都可单独退回时，用多张卡，每张用新的 `approval_id`，同一批给 `ApprovalCard` 传相同的 `group_id`（1–128 字符）。同一会话同一 Agent 连续发出的同组卡可以折叠，逐张决策。若同一条模板审批流需要保留多张待处理卡，在该流设置 `auto_supersede=False`。旧卡省略组号即可。分组不改变待办、替换或回调语义。
+
+## 审批条件、拒绝原因和业务检查
+
+单个条件控制显隐时继续用字段 `when`。多条件才用卡片的 `rules`。例如，已有可编辑字段 `qty`、`note`、`start`、`end`、`reason` 时，可以把下面两个参数传给 `ApprovalCard`。
+
+```python
+rules = [
+    {"effect": "required", "target": "note",
+     "when": {"all": [{"field": "qty", "op": "gt", "value": 10}]}},
+    {"effect": "compare", "target": "end", "op": "gte",
+     "other": "start", "message": "结束日期不能早于开始日期"},
+]
+actions = [
+    {"key": "submit", "label": "提交", "decision": "approve",
+     "style": "primary", "confirm": "确认提交这张单据？"},
+    {"key": "return", "label": "退回", "decision": "reject",
+     "style": "danger", "reason_field": "reason"},
+]
+```
+
+- 条件可用 `all` 或 `any`，不嵌套。`show` 控制显隐，`required` 增加必填，`readonly` 锁定原值。跨字段比较限同类数字、日期、日期时间。拒绝原因用始终可编辑、非必填的文本字段，拒绝时从 `field_values["reason"]` 读取。
+- 库存、额度等必须实时查业务系统时，先在已认证的 `approval_flow` 注册异步 `validate=validate`，再向 `rules` 添加 `{"effect": "remote"}`。在 `validate(ctx)` 里按 `ctx.open_id`、`ctx.perms` 核对 `ctx.field_values`。3 秒内返回 `{"code":"OK"}` 或 `{"code":"INVALID","message":"库存不足","field_key":"qty"}`。表格用表键并加 `"row_index":0,"column_key":"qty"` 定位第一行。
+- 自建回调按 `type="approval_validate"` 分派。验证可重复调用，只读且失败后卡仍待审批。实际执行前再次复核权限与库存。旧卡无需注册此处理器。查看 `python -m emoo schema createAgent` 中的 `ApprovalRule` 和 `ApprovalValidateCallback`。
+
 ## 审批卡下拉搜索
 
 **Agent 发卡时**，静态 `select` 下拉默认搜索卡内 `options`，少量选项也要下拉时加 `display="dropdown"`。旧 Agent 继续用静态选项。先升级平台和 Agent 模板，配置 Webhook 认证，再启用远程搜索。

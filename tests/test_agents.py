@@ -82,6 +82,18 @@ def test_webhook_schema_includes_approval_callbacks(operation):
     schemas = describe(operation)["components"]["schemas"]
     assert {"ApprovalRequest", "ApprovalDecisionCallback", "ApprovalOptionsCallback"} <= schemas.keys()
     assert schemas["ApprovalField"]["properties"]["remote"]["type"] == "boolean"
+    assert "layout" not in schemas["ApprovalRequest"]["required"]
+    assert "group_id" not in schemas["ApprovalRequest"]["required"]
+    assert schemas["ApprovalRequest"]["properties"]["group_id"]["maxLength"] == 128
+    assert schemas["ApprovalRequest"]["properties"]["layout"]["$ref"].endswith("/ApprovalLayout")
+    assert {"desktop", "mobile", "sections"} == schemas["ApprovalLayout"]["properties"].keys()
+    assert {"precision", "max_rows", "row_layout", "aggregates"} <= schemas["ApprovalField"]["properties"].keys()
+    assert "rules" not in schemas["ApprovalRequest"]["required"]
+    assert schemas["ApprovalRequest"]["properties"]["rules"]["items"]["$ref"].endswith("/ApprovalRule")
+    assert set(schemas["ApprovalAction"]["required"]) == {"key", "label", "decision"}
+    assert {"confirm", "style", "reason_field"} <= schemas["ApprovalAction"]["properties"].keys()
+    assert schemas["ApprovalValidateCallback"]["properties"]["type"]["enum"] == ["approval_validate"]
+    assert {"field_key", "row_index", "column_key"} <= schemas["ApprovalValidateResponse"]["properties"].keys()
     assert schemas["ApprovalOptionsCallback"]["properties"]["type"]["enum"] == ["approval_options"]
     field_type = schemas["ApprovalField"]["properties"]["type"]
     assert {"date", "datetime"} <= set(field_type["enum"])
