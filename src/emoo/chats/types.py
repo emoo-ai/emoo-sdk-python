@@ -11,9 +11,9 @@ message_id 是整数串，status/error 可是 JSON，caller 按事件类型自�
 """
 
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 __all__ = [
     "ChatInfo",
@@ -108,10 +108,19 @@ class AgentBrief(BaseModel):
     is_custom: bool | None = None
 
 
+def _validate_option_id(value: Any) -> str | int | float:
+    # 在 JSON 进入浏览器前拦住精度丢失，不能把已舍入的数字自动转成字符串。
+    if isinstance(value, str) and value.strip():
+        return value
+    if type(value) in (int, float) and abs(value) <= 2**53 - 1:
+        return value
+    raise ValueError("审批选项和依赖值须为非空字符串或绝对值不超过 9007199254740991 的有限数值，长数字 ID 请传字符串")
+
+
 class ApprovalOption(BaseModel):
     """审批选项。展示 label，提交时保留 value 的原始类型。"""
 
-    value: str | int | float
+    value: Annotated[str | int | float, BeforeValidator(_validate_option_id)]
     label: str
     color: str | None = None
 

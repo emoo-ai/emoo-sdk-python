@@ -228,7 +228,7 @@
           "old_value": { "nullable": true, "description": "变更前旧值，结构同 value，仅展示，不校验当前选项集合或长度上限。table 为表级对比（与当前行不同渲染旧表，不做单元格 diff）" },
           "multiple": { "type": "boolean", "default": false, "description": "select 是否允许多选" },
           "display": { "type": "string", "enum": ["auto", "dropdown"], "default": "auto", "description": "静态 select 含其他最多 4 项时默认平铺，dropdown 强制下拉。下拉默认支持搜索。" },
-          "remote": { "type": "boolean", "default": false, "description": "仅可编辑顶层 select，可多选，不支持 allow_other。使用远程搜索下拉，options 可省略或用于预填回显。需先升级回调处理器。" },
+          "remote": { "type": "boolean", "default": false, "description": "仅可编辑顶层 select，可多选，不支持 allow_other。使用远程搜索下拉，options 可省略或用于预填回显。需先升级回调处理器。远程 ID 和依赖值的数值绝对值不得超过 9007199254740991，长整数 ID 请始终传字符串。" },
           "depends_on": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "仅远程字段，引用同卡单选（无其他）、text、number、date 或 datetime 字段键。不可循环依赖。" },
           "allow_other": { "type": "boolean", "default": false, "description": "select 是否支持其他及内容输入；自定义内容必须是非空、非纯空白字符串" },
           "options": {
@@ -309,6 +309,13 @@
         },
         "example": { "action_key": "execute_now", "field_values": { "quantity": 120 } }
       },
+      "ApprovalOptionValue": {
+        "description": "远程选项 ID 或依赖值。超出浏览器安全整数范围的 ID 必须以字符串传递。",
+        "oneOf": [
+          { "type": "string", "minLength": 1, "pattern": "\\S" },
+          { "type": "number", "minimum": -9007199254740991, "maximum": 9007199254740991 }
+        ]
+      },
       "ApprovalOptionsCallback": {
         "type": "object",
         "required": ["type", "approval_id", "field_key", "operator", "dependencies"],
@@ -318,11 +325,11 @@
           "approval_id": { "type": "string" },
           "field_key": { "type": "string" },
           "operator": { "type": "object", "required": ["open_id"], "properties": { "open_id": { "type": "string" } } },
-          "dependencies": { "type": "object", "additionalProperties": { "oneOf": [{ "type": "string" }, { "type": "number" }] } },
+          "dependencies": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/ApprovalOptionValue" } },
           "keyword": { "type": "string", "maxLength": 200 },
           "page": { "type": "integer", "minimum": 1 },
           "page_size": { "type": "integer", "minimum": 1, "maximum": 50 },
-          "values": { "type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": { "oneOf": [{ "type": "string" }, { "type": "number" }] } }
+          "values": { "type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": { "$ref": "#/components/schemas/ApprovalOptionValue" } }
         }
       },
       "ApprovalDecisionCallback": {

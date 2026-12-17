@@ -244,7 +244,7 @@ page = await user.chats.query_approval_options(
 choices = [(option.value, option.label) for option in page.options]
 ```
 
-默认从第 1 页开始，每页 50 项。`page.has_more` 为真时加上 `page=2` 取下一页。回显时用 `values=["P001"]` 替换关键词和分页参数。审批人确认后，用原始 `value` 提交 `field_values`。已审批卡可从 `ApprovalState.selected_options` 按字段键读取保存的选项，旧卡该属性为 `None`。
+默认从第 1 页开始，每页 50 项。`page.has_more` 为真时加上 `page=2` 取下一页。回显时用 `values=["1888888888888888889"]` 替换关键词和分页参数。选项 ID 和依赖值可用非空字符串或绝对值不超过 `9007199254740991` 的有限数值。长数字 ID 从业务系统取出时就使用字符串，避免浏览器舍入。审批人确认后，用原始 `value` 提交 `field_values`，包括数值 `0`。已审批卡可从 `ApprovalState.selected_options` 按字段键读取保存的选项，旧卡该属性为 `None`。
 
 **由 Agent 发卡**时，先升级平台和 Agent 模板并配置 Webhook 认证。顶层可编辑 `select` 可设 `remote=True`，支持多选，不支持 `allow_other`。模板用 `execution_value=SelectExecution.raw()` 保留数值 ID，并在 `snapshot` 保存同名初值。见[图号与工序的完整字段示例](https://github.com/emoo-ai/emoo-sdk-python/blob/main/src/emoo/SKILL.md#审批卡下拉搜索)。
 

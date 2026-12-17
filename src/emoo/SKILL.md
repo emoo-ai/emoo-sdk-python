@@ -118,8 +118,10 @@ card = ApprovalCard(
 )
 ```
 
-在 `approval_flow` 传 `options={"drawing_no": search_drawings, "process_id": search_processes}`。两个异步函数都要按 `ctx.open_id` 和 `ctx.perms` 限定范围，工序还要匹配 `ctx.dependencies["drawing_no"]`。`ctx.values is not None` 时按 ID 精确查询，只返回其中仍可选的项，`has_more=False`。否则按 `ctx.keyword`、`ctx.page`、`ctx.page_size` 分页。示例返回 `{"options": [{"value": 12, "label": "激光焊接"}], "has_more": False}`。直接查业务系统，避免在回调中再次调用平台的选项接口造成递归。
+选项 ID 和依赖值可用非空字符串或绝对值不超过 `9007199254740991` 的有限数值。保留 `0` 等普通数值的类型。长数字 ID 从业务系统取出时就用字符串，例如 `"1888888888888888889"`，搜索、回显和提交都沿用该字符串，避免浏览器舍入后选错工序。
 
-**自己渲染审批卡时**，先查 `python -m emoo schema queryApprovalOptions`。用审批人身份调用 `page = await user.chats.query_approval_options(approval_id, field_key="process_id", dependencies={"drawing_no": "A12001"}, keyword="焊")`。只传声明的依赖值，图号变化就清空工序。展示 `page.options` 中的 `label`，保留原始 `value`。默认每页 50 项，按 `page.has_more` 翻页。回显时改传 `values=[12]`，省略关键词和分页。查询不触发审批，只有用户明确确认后才调用 `decide_approval`。
+在 `approval_flow` 传 `options={"drawing_no": search_drawings, "process_id": search_processes}`。两个异步函数都要按 `ctx.open_id` 和 `ctx.perms` 限定范围，工序还要匹配 `ctx.dependencies["drawing_no"]`。`ctx.values is not None` 时按 ID 精确查询，只返回其中仍可选的项，`has_more=False`。否则按 `ctx.keyword`、`ctx.page`、`ctx.page_size` 分页。示例返回 `{"options": [{"value": "1888888888888888889", "label": "激光焊接"}], "has_more": False}`。直接查业务系统，避免在回调中再次调用平台的选项接口造成递归。
+
+**自己渲染审批卡时**，先查 `python -m emoo schema queryApprovalOptions`。用审批人身份调用 `page = await user.chats.query_approval_options(approval_id, field_key="process_id", dependencies={"drawing_no": "A12001"}, keyword="焊")`。只传声明的依赖值，图号变化就清空工序。展示 `page.options` 中的 `label`，保留原始 `value`。默认每页 50 项，按 `page.has_more` 翻页。回显时改传 `values=["1888888888888888889"]`，省略关键词和分页。查询不触发审批，只有用户明确确认后才调用 `decide_approval`。
 
 先用模拟响应验证代码。对真实工作区的发送、写入、删除必须在用户授权范围内执行。汇报时区分模拟验证与实际联调。

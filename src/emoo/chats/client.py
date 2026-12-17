@@ -37,6 +37,7 @@ from .._base import segment, EmooError
 from .types import (
     ApprovalOptionsPage,
     ApprovalState,
+    _validate_option_id,
     ChatHistoryPage,
     ChatInfo,
     ChatListResult,
@@ -273,10 +274,13 @@ class ChatsAPI:
 
         dependencies 只传 depends_on 声明的字段及当前值。默认查第一页，
         每页 50 项。keyword 支持空串。回显时改传 values（1–50 个不同的
-        选项值），不能同时指定关键词或分页参数。
+        选项值），不能同时指定关键词或分页参数。选项 ID 和依赖值的数值
+        绝对值不能超过 9007199254740991，长数字 ID 从源头使用字符串。
         """
         body: dict[str, Any] = {"field_key": field_key}
         if dependencies is not None:
+            for value in dependencies.values():
+                _validate_option_id(value)
             body["dependencies"] = dependencies
         if values is None:
             body.update(
@@ -287,6 +291,8 @@ class ChatsAPI:
         else:
             if keyword is not None or page is not None or page_size is not None:
                 raise ValueError("values 不能与 keyword、page 或 page_size 同时使用")
+            for value in values:
+                _validate_option_id(value)
             body["values"] = values
         raw = await self._request(
             "POST", f"{_CHAT_PATH}/approvals/{segment(approval_id)}/options", json=body

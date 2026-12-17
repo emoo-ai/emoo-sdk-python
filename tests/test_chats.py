@@ -1196,13 +1196,19 @@ async def test_tool_calls_generate_file_dict_result() -> None:
         {"keyword": "焊", "dependencies": {"drawing_no": "A12001"}, "page": 2, "page_size": 10},
         id="dependent-search",
     ),
-    pytest.param({"values": [0, "001"], "dependencies": {"drawing_no": 0}}, id="resolve-no-pagination"),
+    pytest.param({
+        "values": [0, "001", "1888888888888888889", -1.25, 2**53 - 1],
+        "dependencies": {"drawing_no": 0, "site": -(2**53 - 1), "project": "1888888888888888888"},
+    }, id="resolve-no-pagination"),
 ])
 async def test_query_approval_options(args) -> None:
     body = args or {"keyword": "", "page": 1, "page_size": 50}
     options = [
         {"value": 0, "label": "焊接", "color": "#123abc"},
         {"value": "001", "label": "焊缝检测"},
+        {"value": "1888888888888888889", "label": "激光焊接"},
+        {"value": -1.25, "label": "精磨"},
+        {"value": 2**53 - 1, "label": "复检"},
     ]
     has_more = "values" not in args
     async with _client() as client, respx.mock(base_url=BASE_URL) as router:
@@ -1215,6 +1221,18 @@ async def test_query_approval_options(args) -> None:
         assert isinstance(page, ApprovalOptionsPage)
         assert page.has_more is has_more
         assert [item.model_dump(exclude_none=True) for item in page.options] == options
+        assert [type(item.value) for item in page.options] == [int, str, str, float, int]
+
+
+@pytest.mark.parametrize("value", [2**53, float(-(2**53)), float("inf"), float("nan"), True, " "])
+async def test_remote_option_ids_reject_invalid_values(value) -> None:
+    async with _client() as client, respx.mock() as router:
+        for query in ({"values": [value]}, {"dependencies": {"drawing_no": value}}):
+            with pytest.raises(ValueError, match="长数字 ID 请传字符串"):
+                await client.chats.query_approval_options("appr_1", field_key="process_id", **query)
+        assert not router.calls
+    with pytest.raises(ValueError, match="长数字 ID 请传字符串"):
+        ApprovalOption(value=value, label="工序")
 
 
 @pytest.mark.parametrize("search", [{"keyword": ""}, {"page": 1}, {"page_size": 50}])
