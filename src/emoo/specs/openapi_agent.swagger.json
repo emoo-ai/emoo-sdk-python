@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "emoo Agent 管理 OpenAPI",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "description": "管理 workspace 下的第三方集成 agent（webhook / dify / coze / timus）。\n\n凭证字段只写不读：config 中的凭证字段（如 webhook 的 bearer_token、dify 的 api_key 等）写入后无法读取，所有 GET 响应都不返回 config。请创建/更新后立即在本地妥善保存。\n\nWebhook 审批卡见 ApprovalRequest。远程查询见 ApprovalOptionsCallback，决策见 ApprovalDecisionRequest、ApprovalDecisionCallback 和 ApprovalCallbackResponse。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
@@ -221,6 +221,41 @@
           "approval_callback_url": { "type": "string", "format": "uri", "nullable": true, "description": "审批回调地址。决策按 ApprovalDecisionCallback 原样回调。仅发出 remote=true 字段的 Agent 另需处理 ApprovalOptionsCallback 同步只读查询。认证复用本 config 的 webhook 凭证。" }
         }
       },
+      "ApprovalLayoutRows": {
+        "type": "array", "minItems": 1,
+        "description": "每个子数组是一行。用字段键引用，默认等宽。可用 key 和 weight 指定比例。同一端不能重复。",
+        "items": {
+          "type": "array", "minItems": 1,
+          "items": { "oneOf": [
+            { "type": "string" },
+            { "type": "object", "required": ["key"], "additionalProperties": false, "properties": {
+              "key": { "type": "string" }, "weight": { "type": "integer", "minimum": 1, "maximum": 100 }
+            } }
+          ] }
+        }
+      },
+      "ApprovalLayout": {
+        "type": "object", "additionalProperties": false, "minProperties": 1,
+        "description": "直接配置 desktop、mobile，或只配置 sections。省略的一端自动排版，遗漏字段自动追加。分区的 fields 与两端引用共同确定成员，不可跨区重复。",
+        "properties": {
+          "desktop": { "$ref": "#/components/schemas/ApprovalLayoutRows" },
+          "mobile": { "$ref": "#/components/schemas/ApprovalLayoutRows" },
+          "sections": {
+            "type": "array", "minItems": 1,
+            "items": {
+              "type": "object", "required": ["title"], "additionalProperties": false,
+              "description": "至少设置 fields、desktop、mobile 之一。collapsed 为 true 时必须允许折叠。",
+              "properties": {
+                "title": { "type": "string", "minLength": 1 }, "description": { "type": "string" },
+                "collapsible": { "type": "boolean" }, "collapsed": { "type": "boolean" },
+                "fields": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+                "desktop": { "$ref": "#/components/schemas/ApprovalLayoutRows" },
+                "mobile": { "$ref": "#/components/schemas/ApprovalLayoutRows" }
+              }
+            }
+          }
+        }
+      },
       "ApprovalField": {
         "type": "object",
         "required": ["key", "type"],
@@ -250,8 +285,33 @@
             }
           },
           "max_length": { "type": "integer", "minimum": 1, "description": "text 值或 select 自定义内容的长度上限" },
-          "min": { "type": "number" },
-          "max": { "type": "number" },
+          "min": { "oneOf": [{ "type": "number" }, { "type": "string" }], "description": "数字下限，或同字段格式的日期下限，包含边界" },
+          "max": { "oneOf": [{ "type": "number" }, { "type": "string" }], "description": "数字上限，或同字段格式的日期上限，包含边界" },
+          "placeholder": { "type": "string" },
+          "help_text": { "type": "string" },
+          "prefix": { "type": "string", "description": "text 或 number 的展示前缀，不写入值" },
+          "suffix": { "type": "string", "description": "text 或 number 的展示后缀，不写入值" },
+          "multiline": { "type": "boolean", "description": "多行文本输入" },
+          "precision": { "type": "integer", "minimum": 0, "maximum": 10, "description": "数字允许的最大小数位，0 为整数" },
+          "step": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "description": "数字输入步长，不限制为整数倍" },
+          "weight": { "type": "integer", "minimum": 1, "maximum": 100, "description": "仅表格列，相对列宽" },
+          "min_rows": { "type": "integer", "minimum": 0, "maximum": 100, "description": "可增删明细按非空行计，固定表按行数计" },
+          "max_rows": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "allow_duplicate": { "type": "boolean", "description": "可增删的明细允许复制行，排除附件和只读值" },
+          "row_layout": {
+            "type": "object", "additionalProperties": false, "minProperties": 1,
+            "properties": {
+              "mobile": { "$ref": "#/components/schemas/ApprovalLayoutRows" },
+              "summary": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" }, "description": "行卡片摘要展示的列键" }
+            }
+          },
+          "aggregates": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "description": "仅展示。sum 求数字列合计，count 统计非空单元格。",
+            "items": { "type": "object", "additionalProperties": false, "required": ["column", "op"], "properties": {
+              "column": { "type": "string" }, "op": { "type": "string", "enum": ["sum", "count"] }
+            } }
+          },
           "columns": {
             "type": "array",
             "minItems": 1,
@@ -288,6 +348,7 @@
           "summary": { "type": "string", "minLength": 1, "description": "markdown 摘要，emoo sanitize 后渲染" },
           "ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 604800 },
           "supersedes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "layout": { "$ref": "#/components/schemas/ApprovalLayout" },
           "fields": { "type": "array", "maxItems": 100, "items": { "$ref": "#/components/schemas/ApprovalField" } },
           "actions": {
             "type": "array",

@@ -84,6 +84,21 @@ async def count_for_key(api, workspace_id, keyword):
 - `ws_users.disable(open_ids)`、`ws_users.enable(open_ids)` 和 `ws_users.remove(open_ids)` 只影响当前工作区，移出后保留平台账号。角色用 `ws_groups.batch_create`、`ws_groups.batch_update` 和 `ws_groups.batch_delete`。仅移出角色用 `ws_groups.batch_remove_members`，保留成员资格。
 - 私有化重置密码用 `ws_users.reset_password` 或 `ws_users.batch_reset_password`，仅限平台管理员用本人创建且绑定自己的 API Key 操作同一工作区的其他成员，会使目标账号所有工作区的登录会话失效。初始密码和新密码由可信运行环境逐人注入，禁止向助手提供密码或管理员密钥，不记录请求体。禁用、移出、删除和重置前须核实用户明确授权的范围。
 
+## 审批表单布局和明细
+
+先确认目标平台和模板支持新字段。简单单据省略布局。需要分端时用字段 key 排列，每个子数组是一行。用 `layout={"desktop":[[{"key":"name","weight":2},"qty"]],"mobile":[["name"],["qty"]]}` 让 PC 共用一行，手机分两行。分区时改用下面的写法，每个字段只归属一个区。把参数传入模板的 `ApprovalCard`。
+
+```python
+layout = {"sections": [
+    {"title": "基本信息", "desktop": [["name", "qty"]], "mobile": [["name"], ["qty"]]},
+    {"title": "补充材料", "fields": ["note", "files"], "collapsible": True, "collapsed": True},
+]}
+```
+
+- 文本长说明用 `multiline=True`，输入引导用 `placeholder`、`help_text`。文本和数字的 `prefix`、`suffix` 只展示。整数用 `precision=0`，金额可用 `precision=2, step=0.01`。日期的 `min`、`max` 与值同格式，datetime 只用于顶层，精确到分钟。
+- 表格列用 `weight` 设置相对宽度。表格字段可设 `row_layout={"mobile":[["name"],["qty","unit"]],"summary":["name","qty"]}`。用 `aggregates=[{"column":"qty","op":"sum"}]` 合计数字或用 `count` 统计非空项。执行前按业务终值自行计算。
+- 可增删表格的 `min_rows` 统计非空行，`max_rows` 限制总行数，`allow_duplicate=True` 可复制可编辑值，排除文件。固定表用 `rows_editable=False`。隐藏和折叠不同，折叠仍校验。
+
 ## 审批卡下拉搜索
 
 **Agent 发卡时**，静态 `select` 下拉默认搜索卡内 `options`，少量选项也要下拉时加 `display="dropdown"`。旧 Agent 继续用静态选项。先升级平台和 Agent 模板，配置 Webhook 认证，再启用远程搜索。
