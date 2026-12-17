@@ -17,14 +17,19 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, SecretStr
 
 __all__ = [
     "WsGroupBrief",
     "WsUserInfo",
     "CurrentUser",
+    "CreateWsUserItem",
+    "CreateWsUserResult",
+    "ResetWsUserPasswordRequest",
     "UpdateWsUserItem",
     "UpdateWsUserFailedItem",
+    "CreateWsGroupRequest",
+    "UpdateWsGroupItem",
     "WsGroupInfo",
     "UserListResult",
     "GroupListResult",
@@ -74,6 +79,7 @@ class WsUserInfo(BaseModel):
     ws_user_type: int
     # deprecated（emoo 2026-11-24）：兼容保留，仅为存量响应解析；勿新用
     user_id: int | None = None
+    username: str | None = None
     ws_username: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -83,6 +89,35 @@ class WsUserInfo(BaseModel):
     avatar_url: str | None = None
     employee_no: str | None = None
     ext_info: dict[str, Any] | None = None
+
+
+class CreateWsUserItem(BaseModel, hide_input_in_errors=True):
+    """加入工作区时提供登录用户名、手机号或邮箱。私有化新建账号还需初始密码。"""
+
+    username: str | None = None
+    mobile_num: str | None = None
+    country_code: str | None = None
+    email: str | None = None
+    ws_username: str | None = None
+    initial_password: SecretStr | None = Field(default=None, repr=False)
+    employee_no: str | None = None
+    ws_group_ids: list[int] | None = None
+    ext_info: dict[str, Any] | None = None
+
+
+class CreateWsUserResult(BaseModel, hide_input_in_errors=True):
+    """按输入顺序逐项返回。成功时有 open_id，失败时有业务码和消息。"""
+
+    code: int
+    open_id: str | None = None
+    message: str | None = None
+
+
+class ResetWsUserPasswordRequest(BaseModel, hide_input_in_errors=True):
+    """私有化平台管理员为当前工作区的其他成员重置平台密码。"""
+
+    open_id: str
+    new_password: SecretStr = Field(repr=False)
 
 
 class UpdateWsUserItem(BaseModel):
@@ -105,6 +140,19 @@ class UpdateWsUserFailedItem(BaseModel):
     ws_username: str | None = None
     employee_no: str | None = None
     ext_info: dict[str, Any] | None = None
+
+
+class CreateWsGroupRequest(BaseModel):
+    group_name: str
+    group_desc: str | None = None
+
+
+class UpdateWsGroupItem(BaseModel):
+    """省略 group_desc 保留原值，显式传 None 或空串清空。"""
+
+    ws_group_id: int = Field(strict=True, gt=0)
+    group_name: str | None = None
+    group_desc: str | None = None
 
 
 class WsGroupInfo(BaseModel):
@@ -148,6 +196,7 @@ class WsGroupMemberInfo(BaseModel):
     open_id: str
     ws_user_type: int
     is_active: bool
+    username: str | None = None
     ws_username: str | None = None
     email: str | None = None
     mobile_num: str | None = None

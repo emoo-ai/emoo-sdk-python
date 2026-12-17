@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "emoo 通讯录 OpenAPI",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "description": "工作区通讯录由两类实体组成：\n\n- **用户（ws_user）**：工作区里的成员，对外统一用 `open_id` 标识。\n- **角色（ws_group）**：用户的分组/权限受众，被 [Agent 管理](openapi_agent.swagger.json)（`scope=specified_ws_groups`）和 [表权限管理](openapi_kb_table_permission.swagger.json)（`audience.user_group_ids`）引用。\n\n典型集成流程：查询用户拿 `open_id` → 创建角色拿 `ws_group_id` → 把 `open_id` 批量加入角色。\n\n**通用约束**：\n- 用户类型 ws_user_type：1=工作区用户、2=管理员、3=拥有者。\n- 用户列表查询需 WS_USER VIEW 权限；批量更新需 WS_USER EDIT 权限。\n- PUT 批量更新用户返回**失败条目数组**（成功时为 `[]`），不会整体回滚——调用方需检查数组是否为空判断全成功。\n- 角色名 group_name 在 workspace 内唯一。\n- **group_desc 清空语义**：更新角色时传 group_desc=null 会被序列化器转为空串（即「清空描述」），不会保留原值。\n- **avatar_url**：头像为 7 天有效期的签名 URL，调用方不应长期存储/缓存；无头像时为空字符串。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
@@ -13,6 +13,13 @@
   "components": {
     "securitySchemes": {
       "BearerAuth": { "type": "http", "scheme": "bearer", "description": "Access Token 或 API Key（emoo_ 开头），格式：Bearer <token>" }
+    },
+    "parameters": {
+      "EmooUserId": {
+        "name": "Emoo-User-Id", "in": "header", "required": false,
+        "schema": { "type": "string" },
+        "description": "OAuth 必须指定当前工作区有效成员的 open_id。API Key 使用绑定的有效成员身份。两种方式都检查该成员的 Casbin 权限。"
+      }
     },
     "schemas": {
       "WsGroupBrief": {
@@ -43,7 +50,8 @@
             "enum": [1, 2, 3],
             "description": "用户角色：1=工作区用户、2=工作区管理员、3=工作区拥有者"
           },
-          "ws_username": { "type": "string", "nullable": true, "description": "用户名（缺失时回退到 display_name / username / mobile_num）" },
+          "username": { "type": "string", "nullable": true, "description": "平台登录用户名" },
+          "ws_username": { "type": "string", "nullable": true, "description": "工作区显示名称（缺失时回退到 display_name / username / mobile_num）" },
           "created_at": { "type": "string", "format": "date-time", "nullable": true },
           "updated_at": { "type": "string", "format": "date-time", "nullable": true },
           "ws_group_list": {
@@ -120,6 +128,55 @@
           }
         }
       },
+      "CreateWsUsersRequest": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 100,
+        "items": {
+          "type": "object",
+          "description": "username、mobile_num、email 至少提供一个非空值。新账号必须提供 initial_password。",
+          "anyOf": [{ "required": ["username"] }, { "required": ["mobile_num"] }, { "required": ["email"] }],
+          "properties": {
+            "username": { "type": "string", "maxLength": 100, "nullable": true, "description": "平台唯一登录用户名，新建时缺省取手机号或邮箱" },
+            "mobile_num": { "type": "string", "nullable": true, "description": "手机号为 6 至 19 位数字，可带 + 前缀" },
+            "country_code": { "type": "string", "enum": ["CN", "US"], "nullable": true },
+            "email": { "type": "string", "format": "email", "nullable": true, "maxLength": 150 },
+            "ws_username": { "type": "string", "maxLength": 100, "description": "工作区显示名称，缺省依次使用请求中的用户名、手机号、邮箱" },
+            "initial_password": { "type": "string", "format": "password", "writeOnly": true, "description": "新账号初始密码，至少 6 个字符。已有账号不会改密。" },
+            "employee_no": { "type": "string", "nullable": true, "maxLength": 100, "description": "工号在工作区内唯一，允许和本人用户名相同" },
+            "ws_group_ids": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "maxItems": 100, "description": "加入工作区时分配的本工作区角色" },
+            "ext_info": { "type": "object", "nullable": true }
+          }
+        }
+      },
+      "CreateWsUsersResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string" },
+          "data": {
+            "type": "array",
+            "description": "按请求顺序逐条返回。每条成功返回 code=200 和 open_id，业务失败返回 code 和 message。",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": { "type": "integer" },
+                "open_id": { "type": "string" },
+                "message": { "type": "string" }
+              },
+              "required": ["code"]
+            }
+          }
+        }
+      },
+      "ResetWsUserPasswordRequest": {
+        "type": "object",
+        "properties": {
+          "open_id": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "new_password": { "type": "string", "minLength": 6, "format": "password", "writeOnly": true }
+        },
+        "required": ["open_id", "new_password"]
+      },
       "UpdateWsUserItem": {
         "type": "object",
         "description": "单个用户的更新项（批量更新请求体是此对象的数组）",
@@ -147,7 +204,7 @@
           "failed_type": {
             "type": "string",
             "enum": ["open_id_not_found", "employee_no_exists"],
-            "description": "open_id_not_found 表示当前工作区没有该成员，employee_no_exists 表示工号已被当前工作区其他成员占用。"
+            "description": "open_id_not_found 表示当前工作区没有该成员，employee_no_exists 表示工号已被当前工作区其他成员占用或与其他账号登录标识冲突。"
           }
         },
         "required": ["open_id", "failed_type"]
@@ -231,12 +288,25 @@
           }
         }
       },
+      "BatchWriteWsGroupsResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "array",
+            "description": "成功时按请求顺序返回创建或更新后的全部角色。",
+            "items": { "$ref": "#/components/schemas/WsGroupInfo" }
+          }
+        }
+      },
       "WsGroupMemberInfo": {
         "type": "object",
         "description": "角色成员项：用户标准字段子集（不含 ws_group_list 及记账字段）",
         "properties": {
           "open_id": { "type": "string", "description": "成员 open_id" },
-          "ws_username": { "type": "string", "nullable": true, "description": "用户名（缺失时回退到 display_name / username / mobile_num）" },
+          "username": { "type": "string", "nullable": true, "description": "平台登录用户名" },
+          "ws_username": { "type": "string", "nullable": true, "description": "工作区显示名称（缺失时回退到 display_name / username / mobile_num）" },
           "ws_user_type": {
             "type": "integer",
             "enum": [1, 2, 3],
@@ -331,11 +401,53 @@
   },
   "security": [{ "BearerAuth": [] }],
   "tags": [
-    { "name": "用户管理", "description": "工作区用户（ws_user）查询与批量更新" },
+    { "name": "用户管理", "description": "工作区成员查询、新增、更新、启停、移除及私有化密码重置" },
     { "name": "角色管理", "description": "工作区角色（ws_group）CRUD + 成员管理" }
   ],
   "paths": {
     "/ws-user": {
+      "post": {
+        "tags": ["用户管理"],
+        "summary": "批量添加工作区成员",
+        "description": "需要 WS_USER ADD 权限，指定角色另需 EDIT。SaaS 仅可加入已有账号。平台和工作区均为私有化时可直接建号，不发通知。复用账号时，所有传入的登录标识须与该账号匹配，不切换用户已有的当前工作区。已有成员返回原 open_id，保留资料、密码、角色和启用状态。请求格式错误整批拒绝，业务结果逐项检查。常见条目错误码包括 4007 未注册、4015 标识冲突、4031 角色不存在、4071 成员名额不足、4104 密码缺失或过短、4116 授权名额不足、4225 工号冲突。",
+        "operationId": "createWsUsers",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateWsUsersRequest" },
+              "examples": {
+                "private": { "summary": "私有化新建无联系方式的成员", "value": [{ "username": "zhangsan", "initial_password": "<替换为初始密码>" }] },
+                "registered": { "summary": "加入已有账号并分配角色", "value": [{ "email": "lisi@example.com", "ws_group_ids": [12] }] }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "检查 code 和 data 判断结果", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateWsUsersResponse" } } } },
+          "400": { "description": "请求参数格式错误", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
+          "401": { "description": "认证失败或缺少用户身份" },
+          "403": { "description": "无权限或工作区成员已停用" }
+        }
+      },
+      "delete": {
+        "tags": ["用户管理"],
+        "summary": "批量移出工作区",
+        "description": "需要 WS_USER DELETE 权限。仅移除成员关系，保留平台账号及其他工作区。禁止移出操作者本人或拥有者。传入当前工作区的 open_ids，1 至 100 个，重复项去重。任一成员不存在或不属于本工作区时返回 4007，整批不执行。",
+        "operationId": "removeWsUsers",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BatchGetWsUsersRequest" } } }
+        },
+        "responses": {
+          "200": { "description": "检查 code 和 data 判断结果", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyDataResponse" } } } },
+          "400": { "description": "请求参数格式错误", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
+          "401": { "description": "认证失败或缺少用户身份" },
+          "403": { "description": "无权限或工作区成员已停用" }
+        }
+      },
       "get": {
         "tags": ["用户管理"],
         "summary": "获取工作区用户列表",
@@ -433,6 +545,88 @@
             "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：请求体非数组、某条 open_id 缺失或为空串、ws_username 或 employee_no 超过 100 字符。",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
           }
+        }
+      }
+    },
+    "/ws-user/enable": {
+      "post": {
+        "tags": ["用户管理"],
+        "summary": "批量启用成员",
+        "description": "需要 WS_USER EDIT 权限。恢复本工作区成员资格，不会启用平台级停用的账号。传入当前工作区的 open_ids，1 至 100 个，重复项去重。任一成员不存在或不属于本工作区时返回 4007，整批不执行。",
+        "operationId": "enableWsUsers",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BatchGetWsUsersRequest" } } }
+        },
+        "responses": {
+          "200": { "description": "检查 code 和 data 判断结果", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyDataResponse" } } } },
+          "400": { "description": "请求参数格式错误", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
+          "401": { "description": "认证失败或缺少用户身份" },
+          "403": { "description": "无权限或工作区成员已停用" }
+        }
+      }
+    },
+    "/ws-user/disable": {
+      "post": {
+        "tags": ["用户管理"],
+        "summary": "批量禁用成员",
+        "description": "需要 WS_USER EDIT 权限。保留成员资料和角色，仅禁用当前工作区。禁止禁用操作者本人或拥有者。传入当前工作区的 open_ids，1 至 100 个，重复项去重。任一成员不存在或不属于本工作区时返回 4007，整批不执行。",
+        "operationId": "disableWsUsers",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BatchGetWsUsersRequest" } } }
+        },
+        "responses": {
+          "200": { "description": "检查 code 和 data 判断结果", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyDataResponse" } } } },
+          "400": { "description": "请求参数格式错误", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
+          "401": { "description": "认证失败或缺少用户身份" },
+          "403": { "description": "无权限或工作区成员已停用" }
+        }
+      }
+    },
+    "/ws-user/reset-password": {
+      "post": {
+        "tags": ["用户管理"],
+        "summary": "重置私有化平台账号密码",
+        "description": "仅限私有化平台和私有化工作区。平台管理员须为当前工作区有效成员，使用自己创建且绑定本人的 API Key，不支持 OAuth。只能指定当前工作区其他成员的 open_id。成功后该账号所有设备的登录会话失效，影响其全部工作区。非私有化返回 4111，成员不存在返回 4007。",
+        "operationId": "resetWsUserPassword",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ResetWsUserPasswordRequest" } } }
+        },
+        "responses": {
+          "200": { "description": "检查 code 和 data 判断结果", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyDataResponse" } } } },
+          "400": { "description": "请求参数格式错误", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
+          "401": { "description": "认证失败或缺少用户身份" },
+          "403": { "description": "无权限或工作区成员已停用" }
+        }
+      }
+    },
+    "/ws-user/batch-reset-password": {
+      "post": {
+        "tags": ["用户管理"],
+        "summary": "批量重置私有化平台账号密码",
+        "description": "每批 1 至 100 条，open_id 不得重复。仅限私有化平台和私有化工作区。平台管理员须为当前工作区有效成员，使用本人创建且绑定自己的 API Key，不支持 OAuth。禁止重置本人密码。成功后所有目标账号在全部工作区、所有设备上的登录会话失效。任一条失败则整批不生效。响应不会回传密码。",
+        "operationId": "batchResetWsUserPasswords",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": { "$ref": "#/components/schemas/ResetWsUserPasswordRequest" }
+              },
+              "example": [{ "open_id": "ou_abc", "new_password": "<替换为新密码>" }]
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "code=200 时 data=null。非私有化返回 4111，成员不存在或不属于当前工作区返回 4007，整批不生效。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyDataResponse" } } } },
+          "400": { "description": "请求格式错误、条数超出范围、open_id 重复或新密码少于 6 个字符", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
+          "401": { "description": "认证失败或缺少用户身份" },
+          "403": { "description": "无权限、使用 OAuth、操作者已停用或目标包含操作者本人" }
         }
       }
     },
@@ -617,6 +811,94 @@
         }
       }
     },
+    "/ws-groups/batch-create": {
+      "post": {
+        "tags": ["角色管理"],
+        "summary": "批量创建角色",
+        "description": "需要 WS_USER ADD 权限。每批提交 1 至 100 个创建对象。角色名在当前工作区内唯一，任一条失败则整批不创建。",
+        "operationId": "batchCreateWsGroups",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": { "$ref": "#/components/schemas/CreateWsGroupRequest" }
+              },
+              "example": [{ "group_name": "技术部", "group_desc": "技术部成员" }, { "group_name": "产品部" }]
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "code=200 时按请求顺序返回角色数组。同批角色重名或与已有角色重名时返回 4029，整批不生效。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BatchWriteWsGroupsResponse" } } } },
+          "400": { "description": "请求格式错误、条数超出范围、角色名缺失、为空或超过 100 个字符", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
+          "401": { "description": "认证失败或缺少用户身份" },
+          "403": { "description": "无权限或工作区成员已停用" }
+        }
+      }
+    },
+    "/ws-groups/batch-update": {
+      "post": {
+        "tags": ["角色管理"],
+        "summary": "批量更新角色",
+        "description": "需要 WS_USER EDIT 权限。每批提交 1 至 100 个更新对象。每项必须包含 ws_group_id，并至少提供 group_name 或 group_desc 之一。按请求顺序改名，每个新名称在该项执行时必须可用。省略 group_desc 保留原描述，传入字符串替换描述，传 null 或空字符串清空描述。任一条失败则整批不更新。",
+        "operationId": "batchUpdateWsGroups",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array", "minItems": 1, "maxItems": 100,
+                "items": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/UpdateWsGroupRequest" },
+                    {
+                      "type": "object",
+                      "properties": { "ws_group_id": { "type": "integer", "format": "int64", "minimum": 1, "maximum": 9223372036854775807 } },
+                      "required": ["ws_group_id"],
+                      "anyOf": [{ "required": ["group_name"] }, { "required": ["group_desc"] }]
+                    }
+                  ]
+                }
+              },
+              "example": [{ "ws_group_id": 1, "group_name": "研发部" }, { "ws_group_id": 2, "group_desc": null }]
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "code=200 时按请求顺序返回角色数组。角色不存在或不属于当前工作区返回 4031，角色重名返回 4029，整批不生效。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BatchWriteWsGroupsResponse" } } } },
+          "400": { "description": "请求格式错误、条数超出范围、ws_group_id 重复或某项仅提供 ws_group_id", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
+          "401": { "description": "认证失败或缺少用户身份" },
+          "403": { "description": "无权限或工作区成员已停用" }
+        }
+      }
+    },
+    "/ws-groups/batch-delete": {
+      "post": {
+        "tags": ["角色管理"],
+        "summary": "批量删除角色",
+        "description": "需要 WS_USER DELETE 权限。每批提交 1 至 100 个 ws_group_id，先校验数量，再去重。任一角色不存在或不属于当前工作区，整批不删除。",
+        "operationId": "batchDeleteWsGroups",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/BatchGetWsGroupsRequest" },
+              "example": { "ws_group_ids": [1, 2] }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "code=200 时 data=null。角色不存在或不属于当前工作区返回 4031，整批不生效。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyDataResponse" } } } },
+          "400": { "description": "请求格式错误、去重前数量超出范围或角色 ID 不是正整数", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
+          "401": { "description": "认证失败或缺少用户身份" },
+          "403": { "description": "无权限或工作区成员已停用" }
+        }
+      }
+    },
     "/ws-groups/{ws_group_id}": {
       "parameters": [
         { "name": "ws_group_id", "in": "path", "required": true, "schema": { "type": "integer" }, "description": "角色 id" }
@@ -677,7 +959,7 @@
       "get": {
         "tags": ["角色管理"],
         "summary": "查询角色成员列表",
-        "description": "分页返回角色下的成员。\n\n- 需要 WS_USER VIEW 权限。\n- 成员项是用户标准字段子集（open_id / ws_username / ws_user_type / is_active / email / mobile_num / avatar_url），不含 ws_group_list。\n- 只按 ws_group_id 查询；如只有角色名，先用 `GET /ws-groups?keyword=` 解析出 id（角色名可改名，id 稳定）。",
+        "description": "分页返回角色下的成员。\n\n- 需要 WS_USER VIEW 权限。\n- 成员项是用户标准字段子集（open_id / username / ws_username / ws_user_type / is_active / email / mobile_num / avatar_url），不含 ws_group_list。\n- 只按 ws_group_id 查询；如只有角色名，先用 `GET /ws-groups?keyword=` 解析出 id（角色名可改名，id 稳定）。",
         "operationId": "listWsGroupMembers",
         "parameters": [
           { "name": "page_size", "in": "query", "required": false, "schema": { "type": "integer", "default": 20, "minimum": 1, "maximum": 200 } },
@@ -742,6 +1024,33 @@
             "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：open_ids 缺失 / 为空数组 / 含空字符串。",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
           }
+        }
+      }
+    },
+    "/ws-groups/{ws_group_id}/batch-remove-members": {
+      "post": {
+        "tags": ["角色管理"],
+        "summary": "从角色批量移除成员",
+        "description": "需要 WS_USER EDIT 权限。每批提交 1 至 100 个 open_id，先校验数量，再去重。仅移除指定角色的成员关系，保留工作区成员。当前工作区成员已不在该角色中时视为成功。任一条失败则整批不移除。",
+        "operationId": "batchRemoveWsGroupMembers",
+        "parameters": [
+          { "name": "ws_group_id", "in": "path", "required": true, "schema": { "type": "integer" }, "description": "角色 id" },
+          { "$ref": "#/components/parameters/EmooUserId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/BatchGetWsUsersRequest" },
+              "example": { "open_ids": ["ou_abc", "ou_def"] }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "code=200 时 data=null。角色不存在或不属于当前工作区返回 4031，成员不存在或不属于当前工作区返回 4007，整批不生效。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyDataResponse" } } } },
+          "400": { "description": "请求格式错误、去重前数量超出范围或 open_id 为空", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
+          "401": { "description": "认证失败或缺少用户身份" },
+          "403": { "description": "无权限或工作区成员已停用" }
         }
       }
     },

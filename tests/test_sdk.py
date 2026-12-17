@@ -40,7 +40,7 @@ def test_package_matches_contract():
 
 async def test_dispatch_every_public_operation():
     # 按随包契约逐项核对 HTTP 路由。结构化返回值由各模块的测试覆盖。
-    async with Emoo(BASE, "client", "secret") as api, respx.mock() as router:
+    async with Emoo(BASE, "client", "secret") as api, Emoo(BASE, api_key="emoo_fixed") as key, respx.mock() as router:
         router.get(V1 + "/auth/token").mock(return_value=ok(TOKEN))
         user = api.as_user("alice")
         for name in operations():
@@ -58,6 +58,8 @@ async def test_dispatch_every_public_operation():
             else:
                 route.mock(return_value=ok({"name": name}))
                 caller = api if name == "addAgentMessage" else user
+                if name in ("resetWsUserPassword", "batchResetWsUserPasswords"):
+                    caller = key
                 assert await caller.call(name, path=path) == {"name": name}
 
 

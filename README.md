@@ -210,6 +210,31 @@ agent = await user.call("retrieveAgent", path={"ws_agent_key": agent_key})
 items = await user.call("listWorkItems", query={"page_size": 10})
 ```
 
+### 通讯录成员和角色
+
+请先确认部署支持相应操作。普通通讯录操作使用绑定有效成员的 API Key，或由可信后端用 `api.as_user(verified_open_id)` 指定有权限的操作者。目标成员用当前工作区的 `open_id` 标识。查询结果中的 `username` 是登录用户名，旧版可能省略，`ws_username` 是工作区显示名，`employee_no` 是工号。
+
+以下示例把已有账号加入工作区。添加需要通讯录新增权限，指定角色还需要编辑权限。SaaS 只允许加入已有账号。平台和工作区均为私有化时，可用 `CreateWsUserItem(username=login, initial_password=initial_password)` 新建账号。每个新账号单独设置至少 6 个字符的密码，由调用方安全分发，平台不发通知。
+
+```python
+from emoo.contacts import CreateWsUserItem
+
+results = await user.ws_users.create(items=[
+    CreateWsUserItem(email=member_email, ws_group_ids=[group_id]),
+])
+for result in results:
+    if result.code == 200:
+        member_open_id = result.open_id
+    else:
+        print("加入失败，业务码", result.code)
+```
+
+- `ws_users.create` 每次提交 1 至 100 条，单人也传列表。格式错误整批拒绝，业务结果按输入顺序逐项返回。重试已有成员返回原 `open_id`，保留密码、资料、角色和启停状态。原有 `ws_users.update(items=...)` 只返回失败条目。
+- `ws_users.disable(open_ids)`、`enable(open_ids)`、`remove(open_ids)` 每次处理 1 至 100 个成员，整批生效。禁用和移出只影响当前工作区，平台账号保留。禁用后以该成员身份访问此工作区会收到 HTTP 403。
+- 角色沿用 `ws_groups.create`、`update`、`delete` 和 `batch_get`，也可用 `batch_create(items=...)`、`batch_update(items=...)`、`batch_delete(ws_group_ids)`。批量创建和更新按输入顺序返回角色。更新时每项传唯一的 `ws_group_id`，改名按请求顺序检查重名，省略 `group_desc` 保留描述，传 `None` 或空串清空。用 `batch_remove_members(group_id, open_ids=...)` 移除角色关系，保留工作区成员。以上批量写入每次 1 至 100 项，任一项失败则整批不生效。
+
+**重置密码会让目标账号在所有工作区的登录会话失效。** 仅限私有化平台和私有化工作区。平台管理员须用本人创建且绑定自己的 API Key，为同一工作区的其他成员调用 `ws_users.reset_password(open_id, new_password=...)`。批量用 `ws_users.batch_reset_password(items=[{"open_id": member_open_id, "new_password": new_password}])`，每批 1 至 100 人，逐人指定新密码，成员不能重复，整批生效。请勿记录请求体、密码或包含原始输入的校验详情。
+
 ### 待办截止时间
 
 `work_items.create`、`work_items.update`、`todos.send`、`messages.push_normal` 和 `messages.push_agent` 可在传入 `due_at` 时指定 `due_has_time`。设为 `True` 表示到点逾期，`False` 表示当天结束后逾期。省略时新版 EMOO 按上海时间推断，零点整视为只有日期，其余视为具体时刻。

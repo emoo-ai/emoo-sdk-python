@@ -6,9 +6,14 @@ re-export DTO 和 API class；`UsersAPI` 挂在 `Emoo.ws_users`，
 
 from .client import GroupsAPI, UsersAPI
 from .types import (
+    CreateWsGroupRequest,
+    CreateWsUserItem,
+    CreateWsUserResult,
     CurrentUser,
     GroupListResult,
     GroupMembersResult,
+    ResetWsUserPasswordRequest,
+    UpdateWsGroupItem,
     UpdateWsUserFailedItem,
     UpdateWsUserItem,
     UserListResult,
@@ -24,8 +29,13 @@ __all__ = [
     "WsGroupBrief",
     "WsUserInfo",
     "CurrentUser",
+    "CreateWsUserItem",
+    "CreateWsUserResult",
+    "ResetWsUserPasswordRequest",
     "UpdateWsUserItem",
     "UpdateWsUserFailedItem",
+    "CreateWsGroupRequest",
+    "UpdateWsGroupItem",
     "WsGroupInfo",
     "WsGroupMemberInfo",
     "UserListResult",
