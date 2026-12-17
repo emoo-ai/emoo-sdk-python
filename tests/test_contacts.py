@@ -8,10 +8,15 @@ import httpx
 import pytest
 import respx
 
-from emoo import Emoo, EmooError
+from emoo import Emoo, EmooError, describe
 from emoo.contacts import (
+    CreateWsGroupRequest,
+    CreateWsUserItem,
+    CreateWsUserResult,
     GroupListResult,
     GroupMembersResult,
+    ResetWsUserPasswordRequest,
+    UpdateWsGroupItem,
     UpdateWsUserFailedItem,
     UpdateWsUserItem,
     UserListResult,
@@ -277,9 +282,7 @@ async def test_users_batch_get_parses_avatar_url() -> None:
                 200,
                 json=_envelope(
                     [
-                        _ws_user(
-                            avatar_url="https://cdn.emooai.com/a.png?sig=1"
-                        ),
+                        _ws_user(username="zhangsan", avatar_url="https://cdn.emooai.com/a.png?sig=1"),
                         _ws_user(open_id="ou_nobody", avatar_url=""),
                     ]
                 ),
@@ -288,6 +291,7 @@ async def test_users_batch_get_parses_avatar_url() -> None:
         users = await client.ws_users.batch_get(["ou_xxx", "ou_nobody"])
 
         assert users[0].avatar_url == "https://cdn.emooai.com/a.png?sig=1"
+        assert users[0].username == "zhangsan" and users[1].username is None
         assert users[1].avatar_url == ""  # 无头像 = 空字符串
     await client.close()
 
@@ -449,6 +453,7 @@ async def test_groups_list_members() -> None:
                         "results": [
                             {
                                 "open_id": "ou_xxx",
+                                "username": "zhangsan",
                                 "ws_username": "张三",
                                 "ws_user_type": 1,
                                 "is_active": True,
@@ -468,6 +473,7 @@ async def test_groups_list_members() -> None:
         assert isinstance(result, GroupMembersResult)
         member: WsGroupMemberInfo = result.results[0]
         assert member.open_id == "ou_xxx"
+        assert member.username == "zhangsan"
         assert member.ws_username == "张三"
         assert not hasattr(member, "ws_group_list")
     await client.close()
@@ -488,6 +494,144 @@ async def test_groups_list_members_not_found() -> None:
             await client.ws_groups.list_members(9999)
         assert exc.value.code == 4031
     await client.close()
+
+
+async def test_create_members_keeps_per_item_results_and_uses_operator_identity():
+    first = CreateWsUserItem(username="alice", initial_password="fixture-1", employee_no="E1",
+                             ws_username="Alice", ws_group_ids=[7], ext_info={"team": "A"})
+    second = {"email": "member@example.com"}
+    results = [{"code": 200, "open_id": "ou_a"}, {"code": 4007, "message": "user_not_found"}]
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/ws-user").respond(json=_envelope(results))
+        added = await client.ws_users.create(items=[first, second])
+        assert route.calls.last.request.headers["Emoo-User-Id"] == DEFAULT_USER_ID
+        assert _body_of(route) == [
+            {"username": "alice", "initial_password": "fixture-1", "employee_no": "E1",
+             "ws_username": "Alice", "ws_group_ids": [7], "ext_info": {"team": "A"}},
+            second,
+        ]
+        assert added == [CreateWsUserResult(**item) for item in results]
+
+
+@pytest.mark.parametrize("action, method, suffix", [
+    ("enable", "POST", "/enable"), ("disable", "POST", "/disable"), ("remove", "DELETE", ""),
+])
+async def test_member_lifecycle_sends_json_and_preserves_workspace_errors(action, method, suffix):
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.route(method=method, url="/open-api/v1/ws-user" + suffix)
+        route.respond(json=_envelope(None))
+        change = getattr(client.ws_users, action)
+        assert await change(open_ids=["ou_a", "ou_a"]) is None
+        assert _body_of(route) == {"open_ids": ["ou_a", "ou_a"]}
+        route.respond(json=_envelope(None, code=4007))
+        with pytest.raises(EmooError) as error:
+            await change(open_ids=["ou_a", "ou_missing"])
+        assert error.value.code == 4007
+
+
+@pytest.mark.parametrize("operation", [
+    "createWsUsers", "removeWsUsers", "enableWsUsers", "disableWsUsers",
+    "batchCreateWsGroups", "batchUpdateWsGroups", "batchDeleteWsGroups", "batchRemoveWsGroupMembers",
+])
+async def test_contact_writes_require_member_identity(operation):
+    spec = describe(operation)
+    assert spec["components"]["parameters"]["EmooUserId"]["name"] == "Emoo-User-Id"
+    async with Emoo(BASE_URL, "client", "secret") as client, respx.mock() as router:
+        path = {"ws_group_id": 7} if "{ws_group_id}" in spec["path"] else {}
+        with pytest.raises(ValueError, match="as_user"):
+            await client.call(operation, path=path)
+        assert not router.calls
+
+
+async def test_password_reset_requires_api_key_even_for_authorized_oauth_user():
+    async with Emoo(BASE_URL, "client", "secret") as client, respx.mock() as router:
+        user = client.as_user("ou_admin")
+        for operation in ("resetWsUserPassword", "batchResetWsUserPasswords"):
+            for caller in (client, user):
+                with pytest.raises(ValueError, match="API Key"):
+                    await caller.call(operation)
+        with pytest.raises(ValueError, match="API Key"):
+            await user.ws_users.reset_password("ou_a", new_password="fixture-2")
+        assert not router.calls
+
+
+async def test_password_reset_single_and_batch_use_distinct_request_shapes():
+    first = {"open_id": "ou_a", "new_password": "fixture-2"}
+    second = {"open_id": "ou_b", "new_password": "fixture-3"}
+    async with Emoo(BASE_URL, api_key="emoo_fixed") as client, respx.mock(base_url=BASE_URL) as router:
+        single = router.post("/open-api/v1/ws-user/reset-password").respond(json=_envelope(None))
+        batch = router.post("/open-api/v1/ws-user/batch-reset-password").respond(json=_envelope(None))
+        assert await client.ws_users.reset_password(**first) is None
+        assert await client.ws_users.batch_reset_password(items=[ResetWsUserPasswordRequest(**first), second]) is None
+        assert _body_of(single) == first
+        assert _body_of(batch) == [first, second]
+        for route in (single, batch):
+            assert route.call_count == 1
+            assert "Emoo-User-Id" not in route.calls.last.request.headers
+
+
+@pytest.mark.parametrize("model, password_field, other", [
+    (CreateWsUserItem, "initial_password", "username"),
+    (ResetWsUserPasswordRequest, "new_password", "open_id"),
+])
+def test_password_models_hide_values_in_repr_json_and_validation_errors(model, password_field, other):
+    password = "sensitive-fixture"
+    item = model(**{password_field: password, other: "member"})
+    assert password not in repr(item) + str(item) + item.model_dump_json()
+    with pytest.raises(ValueError) as error:
+        model(**{password_field: {"invalid": password}, other: "member"})
+    assert password not in str(error.value)
+
+
+async def test_batch_group_creation_and_update_preserve_order_and_description_states():
+    async with _client() as client, respx.mock(base_url=BASE_URL + "/open-api/v1") as router:
+        groups = [_ws_group(id=7), _ws_group(id=2, group_name="产品部")]
+        create = router.post("/ws-groups/batch-create").respond(json=_envelope(groups))
+        requests = [{"group_name": "技术部", "group_desc": "技术部成员"}, {"group_name": "产品部"}]
+        created = await client.ws_groups.batch_create(items=[CreateWsGroupRequest(**requests[0]), requests[1]])
+        assert _body_of(create) == requests and [group.id for group in created] == [7, 2]
+
+        updates = [{"ws_group_id": 7, "group_name": "研发部"}, {"ws_group_id": 2, "group_desc": None},
+                   {"ws_group_id": 5, "group_desc": "新描述"}]
+        changed = [_ws_group(id=7, group_name="研发部"), _ws_group(id=2, group_desc=""),
+                   _ws_group(id=5, group_desc="新描述")]
+        update = router.post("/ws-groups/batch-update").respond(json=_envelope(changed))
+        result = await client.ws_groups.batch_update(items=[UpdateWsGroupItem(**row) for row in updates])
+        assert _body_of(update) == updates
+        assert result == [WsGroupInfo(**row) for row in changed]
+
+
+async def test_batch_remove_members_and_delete_groups():
+    async with _client() as client, respx.mock(base_url=BASE_URL + "/open-api/v1") as router:
+        remove = router.post("/ws-groups/7/batch-remove-members").respond(json=_envelope(None))
+        delete = router.post("/ws-groups/batch-delete").respond(json=_envelope(None))
+        assert await client.ws_groups.batch_remove_members(7, open_ids=["ou_a", "ou_a"]) is None
+        assert await client.ws_groups.batch_delete([7, 7, 2]) is None
+        assert _body_of(remove) == {"open_ids": ["ou_a", "ou_a"]}
+        assert _body_of(delete) == {"ws_group_ids": [7, 7, 2]}
+
+
+async def test_invalid_contact_batches_rejected_before_request():
+    async with Emoo(BASE_URL, api_key="emoo_fixed") as client, respx.mock() as router:
+        groups, users = client.ws_groups, client.ws_users
+        for method in (users.create, users.batch_reset_password, groups.batch_create, groups.batch_update):
+            for batch in ([], [{}] * 101):
+                with pytest.raises(ValueError, match="1 to 100"):
+                    await method(items=batch)
+        for method in (users.enable, users.disable, users.remove):
+            with pytest.raises(ValueError):
+                await method(["ou_a"] * 101)
+        with pytest.raises(ValueError):
+            await groups.batch_remove_members(7, open_ids=["ou_a"] * 101)
+        with pytest.raises(ValueError):
+            await groups.batch_delete([7] * 101)
+        with pytest.raises(ValueError, match="duplicate"):
+            await users.batch_reset_password(items=[{"open_id": "ou_a", "new_password": "fixture-4"}] * 2)
+        with pytest.raises(ValueError, match="duplicate"):
+            await groups.batch_update(items=[{"ws_group_id": 7, "group_desc": None}] * 2)
+        with pytest.raises(ValueError, match="group_name"):
+            await groups.batch_update(items=[{"ws_group_id": 7}])
+        assert not router.calls
 
 
 # --------------------------------------------------------------------------

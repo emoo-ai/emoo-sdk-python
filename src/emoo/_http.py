@@ -115,6 +115,10 @@ class Session:
                    params=None, json=None, timeout: float | None = None) -> httpx.Response:
         if self.api_key and user is not None:
             raise ValueError("API Key 已绑定用户")
+        if not self.api_key and path in {
+            "/open-api/v1/ws-user/reset-password", "/open-api/v1/ws-user/batch-reset-password",
+        }:
+            raise ValueError("重置密码需要私有化平台管理员本人创建且绑定自己的 API Key")
         if path == "/open-api/v1/chat/agent-messages" and (self.api_key or user):
             raise ValueError("Agent 主动推送请使用未绑定用户的 OAuth 应用客户端")
         if not self.api_key and not user and path not in {

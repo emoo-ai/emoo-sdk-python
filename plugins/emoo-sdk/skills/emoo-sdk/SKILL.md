@@ -1,11 +1,11 @@
 ---
 name: emoo-sdk
-description: 帮开发者把 EMOO 接到 Python 应用或空项目。支持用虚构资料试查出差规定、年假与报销，集成企业搜索、知识库、Base 数据表、单点登录、消息、待办、对话、审批卡和接口排错。Use for EMOO Python integrations and offline demos. 普通查制度、仅画界面和与 EMOO 无关的搜索无需使用。
+description: 帮开发者把 EMOO 接到 Python 应用或空项目。支持用虚构资料试查出差规定、年假与报销，集成企业搜索、通讯录成员与角色管理、知识库、Base 数据表、单点登录、消息、待办、对话、审批卡和接口排错。Use for EMOO Python integrations, directory management and offline demos. 普通查制度、仅画界面和与 EMOO 无关的搜索无需使用。
 ---
 
 # EMOO AI 开发助手
 
-先回答用户要做的事。要查真实资料，先按下文「真实接入前确认授权与身份」选择接入方式，再准备环境。只问能做什么时，结合对方业务介绍两三个用法。仅咨询或画界面时不创建环境、不装依赖。读表、待办、消息等需求直接查下方对应操作，跳过搜索示例。不要把模拟内容当成公司的真实制度。不要索取或读取密钥、凭证文件、环境变量，也不要把它们写进示例或日志。
+先回答用户要做的事。要接入真实工作区，先按下文「真实接入前确认授权与身份」选择接入方式，再准备环境。只问能做什么时，结合对方业务介绍两三个用法。仅咨询或画界面时不创建环境、不装依赖。通讯录、读表、待办、消息等需求直接查下方对应操作，跳过搜索示例。不要把模拟内容当成公司的真实制度。不要索取或读取密码、密钥、凭证文件、环境变量，也不要把它们写进示例或日志。
 
 ## 准备运行环境
 
@@ -74,6 +74,15 @@ async def count_for_key(api, workspace_id, keyword):
 - 待办创建、更新和推送建议传带时区的 due_at。新版 EMOO 可同时传 due_has_time=True 表示到点截止（含午夜），False 表示当天结束后截止。直发 work_items.send 用日期或上海时间到分钟的文本区分精度。兼容旧版时省略 due_has_time，直发只传日期。
 - 普通对话用 chats.send_message，流式用 chats.stream_message。批量写入检查逐项结果。
 - 方法不确定时运行 `python -m emoo schema` 查 operationId，再运行 `python -m emoo schema listRecords` 查看这一项的字段、响应和 python_methods。目录权限缺失时不能推断有权。通用调用示例为 `await user.call("listRecords", body={"table_key": key})`，路径和查询参数分别传 path、query。返回值已经解开 data，HTTP 200 的业务失败也会抛 EmooError。
+
+## 通讯录成员和角色
+
+先用 `python -m emoo schema createWsUsers` 核对已安装 SDK，确认目标部署支持所需操作。写入前核实授权、工作区 ID 和目标清单。使用绑定有效成员的 API Key，或由可信后端通过 `api.as_user(verified_open_id)` 指定有权限的操作者。禁止用服务身份代替成员。目标成员的 `open_id` 和角色的 `ws_group_id` 只在对应工作区使用。
+
+- `await user.ws_users.create(items=[{"email": member_email}])` 加入已有账号。SaaS 仅支持已有账号。平台和工作区均为私有化时可只传 `username` 和 `initial_password` 建号，无需手机号和邮箱。指定 `ws_group_ids` 另需编辑权限。重试已有成员会保留原资料、密码、角色和状态。
+- 新增的批量写入每批 1 至 100 项。添加成员按输入顺序逐项核对 `code`，成功后保存 `open_id`。原有 `ws_users.update` 只返回失败项。以下批量操作均整批生效。
+- `ws_users.disable(open_ids)`、`ws_users.enable(open_ids)` 和 `ws_users.remove(open_ids)` 只影响当前工作区，移出后保留平台账号。角色用 `ws_groups.batch_create`、`ws_groups.batch_update` 和 `ws_groups.batch_delete`。仅移出角色用 `ws_groups.batch_remove_members`，保留成员资格。
+- 私有化重置密码用 `ws_users.reset_password` 或 `ws_users.batch_reset_password`，仅限平台管理员用本人创建且绑定自己的 API Key 操作同一工作区的其他成员，会使目标账号所有工作区的登录会话失效。初始密码和新密码由可信运行环境逐人注入，禁止向助手提供密码或管理员密钥，不记录请求体。禁用、移出、删除和重置前须核实用户明确授权的范围。
 
 ## 审批卡下拉搜索
 

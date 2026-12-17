@@ -1,13 +1,7 @@
 """emoo 通讯录 API（见 specs）。
 
-按 swagger tag 拆两个 API class：
-- `UsersAPI`：GET /ws-user/me 当前用户信息（首页外皮新增）
-              / GET /ws-user 列表（query params 分页）
-              / PUT /ws-user 批量更新
-              / POST /ws-user/batch-get 批量按 open_id 查询
-- `GroupsAPI`：GET 列表 / POST 创建 / PATCH 更新 / DELETE 删除 / POST batch-get
-              + GET /members 成员列表 / POST /members 批量加入
-              / DELETE /members/{open_id} 移除
+- `UsersAPI` 支持当前用户、成员查询、加入、更新、启停、移出和私有化密码重置。
+- `GroupsAPI` 支持单个和批量角色管理，以及角色成员的查询、加入和移除。
 
 三个特殊语义：
 1. **PUT 批量更新用户**：响应 data 是**失败条目数组**，空数组=全部成功；
@@ -31,11 +25,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import BaseModel, SecretStr
+
 from .._base import segment, UNSET
 from .types import (
+    CreateWsGroupRequest,
+    CreateWsUserItem,
+    CreateWsUserResult,
     CurrentUser,
     GroupListResult,
     GroupMembersResult,
+    ResetWsUserPasswordRequest,
+    UpdateWsGroupItem,
     UpdateWsUserFailedItem,
     UpdateWsUserItem,
     UserListResult,
@@ -47,19 +48,33 @@ __all__ = ["UsersAPI", "GroupsAPI"]
 
 _WS_USER_PATH = "/open-api/v1/ws-user"
 _WS_GROUPS_PATH = "/open-api/v1/ws-groups"
-_BATCH_GET_MAX = 100
+_BATCH_MAX = 100
+
+
+def _batch_body(items: list, model: type[BaseModel]) -> list[dict[str, Any]]:
+    """保留显式 null 和省略字段的区别。模型中的密码仅在构造请求体时取原值。"""
+    if not isinstance(items, list) or not 1 <= len(items) <= _BATCH_MAX:
+        raise ValueError(f"items must contain 1 to {_BATCH_MAX} entries")
+    body = []
+    for item in items:
+        if isinstance(item, model):
+            item = item.model_dump(exclude_unset=True)
+        if not isinstance(item, dict):
+            raise ValueError(f"each item must be a {model.__name__} or dict")
+        body.append({k: v.get_secret_value() if isinstance(v, SecretStr) else v for k, v in item.items()})
+    return body
 
 
 def _require_open_ids(
     open_ids: list[str], *, fn: str, max_n: int | None = None
 ) -> None:
     """批量 open_id 预校验：非空列表、每项非空字符串、不超过 max_n（API 上限）。"""
-    if not open_ids:
+    if not open_ids or isinstance(open_ids, str):
         raise ValueError(f"{fn}: open_ids must be non-empty")
     if max_n is not None and len(open_ids) > max_n:
         raise ValueError(f"{fn}: at most {max_n} open_ids per call")
     for oid in open_ids:
-        if not isinstance(oid, str) or not oid:
+        if not isinstance(oid, str) or not oid.strip():
             raise ValueError(f"{fn}: each open_id must be a non-empty string")
 
 
@@ -77,7 +92,7 @@ def _require_group_ids(
 
 
 class UsersAPI:
-    """/open-api/v1/ws-user 端点（当前用户 + 用户列表 + 批量更新）。"""
+    """用当前工作区的 open_id 操作成员。重置密码会影响平台账号的所有工作区。"""
 
     def __init__(self, request_fn) -> None:
         self._request = request_fn
@@ -116,6 +131,51 @@ class UsersAPI:
         raw = await self._request("GET", _WS_USER_PATH, params=params)
         return UserListResult.model_validate(raw)
 
+    async def create(
+        self, *, items: list[CreateWsUserItem | dict[str, Any]],
+    ) -> list[CreateWsUserResult]:
+        """批量加入 1 至 100 人，按输入顺序逐项检查 code 和 open_id。
+
+        SaaS 仅可加入已有账号。私有化可用 username 和 initial_password 建号。
+        重试已有成员会返回原 open_id，保留资料、密码、角色和启用状态。
+        """
+        raw = await self._request("POST", _WS_USER_PATH, json=_batch_body(items, CreateWsUserItem))
+        return [CreateWsUserResult.model_validate(item) for item in raw]
+
+    async def enable(self, open_ids: list[str]) -> None:
+        """批量启用工作区成员。平台账号的启用状态独立管理。"""
+        _require_open_ids(open_ids, fn="UsersAPI.enable", max_n=_BATCH_MAX)
+        await self._request("POST", f"{_WS_USER_PATH}/enable", json={"open_ids": open_ids})
+
+    async def disable(self, open_ids: list[str]) -> None:
+        """批量禁用当前工作区成员，保留资料和角色。禁止禁用自己或拥有者。"""
+        _require_open_ids(open_ids, fn="UsersAPI.disable", max_n=_BATCH_MAX)
+        await self._request("POST", f"{_WS_USER_PATH}/disable", json={"open_ids": open_ids})
+
+    async def remove(self, open_ids: list[str]) -> None:
+        """批量移出当前工作区，保留平台账号。禁止移出自己或拥有者。"""
+        _require_open_ids(open_ids, fn="UsersAPI.remove", max_n=_BATCH_MAX)
+        await self._request("DELETE", _WS_USER_PATH, json={"open_ids": open_ids})
+
+    async def reset_password(self, open_id: str, *, new_password: str) -> None:
+        """私有化管理员用本人 API Key 重置其他成员的平台密码，使其全部会话失效。"""
+        _require_open_ids([open_id], fn="UsersAPI.reset_password")
+        await self._request(
+            "POST", f"{_WS_USER_PATH}/reset-password",
+            json={"open_id": open_id, "new_password": new_password},
+        )
+
+    async def batch_reset_password(
+        self, *, items: list[ResetWsUserPasswordRequest | dict[str, Any]],
+    ) -> None:
+        """按成员分别指定新密码。仅限私有化管理员本人 API Key，整批成功或失败。"""
+        body = _batch_body(items, ResetWsUserPasswordRequest)
+        ids = [item.get("open_id") for item in body]
+        _require_open_ids(ids, fn="UsersAPI.batch_reset_password")
+        if len(set(ids)) != len(ids):
+            raise ValueError("UsersAPI.batch_reset_password: duplicate open_id")
+        await self._request("POST", f"{_WS_USER_PATH}/batch-reset-password", json=body)
+
     async def update(
         self,
         *,
@@ -150,7 +210,7 @@ class UsersAPI:
         错误码：4006 workspace_not_found；4084 invalid_open_api_user_id；
         HTTP 400 validation_error（open_ids 空 / 超 100 / 含空串——client 已预校验）。
         """
-        _require_open_ids(open_ids, fn="UsersAPI.batch_get", max_n=_BATCH_GET_MAX)
+        _require_open_ids(open_ids, fn="UsersAPI.batch_get", max_n=_BATCH_MAX)
         raw = await self._request(
             "POST", f"{_WS_USER_PATH}/batch-get", json={"open_ids": open_ids}
         )
@@ -191,11 +251,47 @@ class GroupsAPI:
         错误码：4084 invalid_open_api_user_id；HTTP 400 validation_error
         （ws_group_ids 空 / 超 100 / 含非正整数——client 已预校验）。
         """
-        _require_group_ids(ws_group_ids, fn="GroupsAPI.batch_get", max_n=_BATCH_GET_MAX)
+        _require_group_ids(ws_group_ids, fn="GroupsAPI.batch_get", max_n=_BATCH_MAX)
         raw = await self._request(
             "POST", f"{_WS_GROUPS_PATH}/batch-get", json={"ws_group_ids": ws_group_ids}
         )
         return [WsGroupInfo.model_validate(item) for item in raw]
+
+    async def batch_create(
+        self, *, items: list[CreateWsGroupRequest | dict[str, Any]],
+    ) -> list[WsGroupInfo]:
+        """按输入顺序返回新角色。当前工作区内角色名冲突时整批失败。"""
+        body = _batch_body(items, CreateWsGroupRequest)
+        raw = await self._request("POST", f"{_WS_GROUPS_PATH}/batch-create", json=body)
+        return [WsGroupInfo.model_validate(item) for item in raw]
+
+    async def batch_update(
+        self, *, items: list[UpdateWsGroupItem | dict[str, Any]],
+    ) -> list[WsGroupInfo]:
+        """按请求顺序更新角色。省略 group_desc 保留描述，传 None 或空串清空。"""
+        body = _batch_body(items, UpdateWsGroupItem)
+        ids = [item.get("ws_group_id") for item in body]
+        _require_group_ids(ids, fn="GroupsAPI.batch_update")
+        if len(set(ids)) != len(ids):
+            raise ValueError("GroupsAPI.batch_update: duplicate ws_group_id")
+        if any("group_name" not in item and "group_desc" not in item for item in body):
+            raise ValueError("GroupsAPI.batch_update: require group_name or group_desc")
+        raw = await self._request("POST", f"{_WS_GROUPS_PATH}/batch-update", json=body)
+        return [WsGroupInfo.model_validate(item) for item in raw]
+
+    async def batch_delete(self, ws_group_ids: list[int]) -> None:
+        """删除 1 至 100 个角色。任一角色不属于当前工作区时整批失败。"""
+        _require_group_ids(ws_group_ids, fn="GroupsAPI.batch_delete", max_n=_BATCH_MAX)
+        await self._request("POST", f"{_WS_GROUPS_PATH}/batch-delete", json={"ws_group_ids": ws_group_ids})
+
+    async def batch_remove_members(self, ws_group_id: int, *, open_ids: list[str]) -> None:
+        """从角色移除成员，保留工作区成员。已不在此角色的工作区成员视为成功。"""
+        _require_group_ids([ws_group_id], fn="GroupsAPI.batch_remove_members")
+        _require_open_ids(open_ids, fn="GroupsAPI.batch_remove_members", max_n=_BATCH_MAX)
+        await self._request(
+            "POST", f"{_WS_GROUPS_PATH}/{segment(ws_group_id)}/batch-remove-members",
+            json={"open_ids": open_ids},
+        )
 
     async def list_members(
         self,

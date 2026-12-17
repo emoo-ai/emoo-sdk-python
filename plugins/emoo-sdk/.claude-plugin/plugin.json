@@ -1,7 +1,7 @@
 {
   "name": "emoo-sdk",
-  "version": "0.1.13",
-  "description": "Build and test EMOO search in Python using fictional documents, then check the installed SDK before integrating with your app.",
+  "version": "0.1.14",
+  "description": "Integrate EMOO search, workspace members and roles in Python. Try search with fictional documents before connecting your app.",
   "author": {
     "name": "EMOO"
   },

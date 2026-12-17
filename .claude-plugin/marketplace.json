@@ -7,7 +7,7 @@
     {
       "name": "emoo-sdk",
       "source": "./plugins/emoo-sdk",
-      "description": "Build and test EMOO search in Python using fictional documents, then check the installed SDK before integrating with your app."
+      "description": "Integrate EMOO search, workspace members and roles in Python. Try search with fictional documents before connecting your app."
     }
   ],
   "description": "EMOO AI developer tools for Python applications"
