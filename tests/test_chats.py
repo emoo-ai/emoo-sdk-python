@@ -1193,6 +1193,8 @@ async def test_tool_calls_generate_file_dict_result() -> None:
 
 @pytest.mark.parametrize("args", [
     pytest.param({}, id="first-page"),
+    pytest.param({"keyword": "焊" * 200, "page": 1, "page_size": 50}, id="max-keyword"),
+    pytest.param({"values": ["0", *range(49)]}, id="max-lookup-with-distinct-id-types"),
     pytest.param(
         {"keyword": "焊", "dependencies": {"drawing_no": "A12001"}, "page": 2, "page_size": 10},
         id="dependent-search",
@@ -1219,6 +1221,8 @@ async def test_query_approval_options(args) -> None:
         {"value": 2**53 - 1, "label": "复检"},
     ]
     has_more = "values" not in args
+    if not has_more:
+        options = [item for item in options if item["value"] in args["values"]]
     async with _client() as client, respx.mock(base_url=BASE_URL) as router:
         route = router.post("/open-api/v1/chat/approvals/appr_1/options").respond(
             json=_envelope({"options": options, "has_more": has_more})
@@ -1230,7 +1234,7 @@ async def test_query_approval_options(args) -> None:
         assert isinstance(page, ApprovalOptionsPage)
         assert page.has_more is has_more
         assert [item.model_dump(exclude_none=True) for item in page.options] == options
-        assert [type(item.value) for item in page.options] == [int, str, str, float, int]
+        assert [type(item.value) for item in page.options] == [type(o["value"]) for o in options]
 
 
 @pytest.mark.parametrize("value", [2**53, float(-(2**53)), float("inf"), float("nan"), True, " "])
@@ -1244,13 +1248,25 @@ async def test_remote_option_ids_reject_invalid_values(value) -> None:
         ApprovalOption(value=value, label="工序")
 
 
-@pytest.mark.parametrize("search", [{"keyword": ""}, {"page": 1}, {"page_size": 50}])
-async def test_query_approval_options_rejects_mixed_modes(search) -> None:
+@pytest.mark.parametrize("args, field", [
+    pytest.param({"values": ["P001"], key: value}, "values", id=f"mixed-{key}")
+    for key, value in (("keyword", ""), ("page", 1), ("page_size", 50))
+] + [
+    pytest.param({"field_key": " "}, "field_key", id="blank-field"),
+    pytest.param({"column_key": " "}, "column_key", id="blank-column"),
+    pytest.param({"keyword": "焊" * 201}, "keyword", id="long-keyword"),
+    pytest.param({"page": 0}, "page", id="zero-page"),
+    pytest.param({"page": True}, "page", id="boolean-page"),
+    pytest.param({"page_size": 0}, "page_size", id="zero-size"),
+    pytest.param({"page_size": 51}, "page_size", id="oversize-page"),
+    pytest.param({"values": []}, "values", id="empty-lookup"),
+    pytest.param({"values": [0, 0.0]}, "values", id="duplicate-lookup"),
+    pytest.param({"values": list(range(51))}, "values", id="oversize-lookup"),
+])
+async def test_query_approval_options_rejects_invalid_query(args, field) -> None:
     async with _client() as client, respx.mock() as router:
-        with pytest.raises(ValueError, match="values"):
-            await client.chats.query_approval_options(
-                "appr_1", field_key="process_id", values=["P001"], **search
-            )
+        with pytest.raises(ValueError, match=field):
+            await client.chats.query_approval_options("appr_1", **{"field_key": "process_id", **args})
         assert not router.calls
 
 

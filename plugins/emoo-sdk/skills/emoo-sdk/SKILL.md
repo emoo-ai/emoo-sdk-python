@@ -79,6 +79,8 @@ async def count_for_key(api, workspace_id, keyword):
 
 **Agent 发卡时**，静态 `select` 下拉默认搜索卡内 `options`，少量选项也要下拉时加 `display="dropdown"`。旧 Agent 继续用静态选项。先升级平台和 Agent 模板，配置 Webhook 认证，再启用远程搜索。
 
+自行实现 Webhook 时，运行 `python -m emoo schema createAgent` 查看 `ApprovalRequest`、`ApprovalOptionsCallback` 和 `ApprovalDecisionCallback`。同一 `approval_callback_url` 收到 `type="approval_options"` 时只读查询并返回 `{"code":"OK","options":[],"has_more":false}` 形式的 JSON。旧审批决策消息不带这个标记。
+
 下面的代码用于 Agent 模板。每个可编辑字段都在 `snapshot` 保留同名初值，未选时单选用 `None`，多选用 `[]`。`SelectExecution.raw()` 保留原始 ID 类型。
 
 ```python
@@ -101,10 +103,10 @@ card = ApprovalCard(
 
 在 `approval_flow` 传 `options={"drawing_no": search_drawings, "process_id": search_processes}`。两个异步函数都要按 `ctx.open_id` 和 `ctx.perms` 限定范围，工序还要匹配 `ctx.dependencies["drawing_no"]`。`ctx.values is not None` 时按 ID 精确查询，只返回其中仍可选的项，`has_more=False`。否则按 `ctx.keyword`、`ctx.page`、`ctx.page_size` 分页。示例返回 `{"options": [{"value": "1888888888888888889", "label": "激光焊接"}], "has_more": False}`。直接查业务系统，避免在回调中再次调用平台的选项接口造成递归。
 
-**多行明细整单确认**用一张 `type="table"` 卡。表格和列都要开启 `editable=True`。同一行用 `row.`，卡片顶层用 `form.`，例如在表格 `items` 的 `columns` 中声明下面的列。卡片顶层还需定义 `workshop` 字段。
+**多行明细整单确认**用一张 `type="table"` 卡。表格和列都要开启 `editable=True`。同一行用 `row.`，卡片顶层用 `form.`，本例在卡片顶层预填只读车间，工序同时依赖车间和同行图号。
 
 ```python
-from app.agents.approvals import TableColumn, SelectExecution
+from app.agents.approvals import ApprovalCard, CardField, SelectExecution, TableColumn
 
 columns = [
     TableColumn(key="drawing", label="图号", type="select", editable=True,
@@ -113,6 +115,16 @@ columns = [
                 remote=True, required=True, depends_on=["row.drawing", "form.workshop"],
                 execution_value=SelectExecution.raw()),
 ]
+rows = [{"drawing": None, "process": None}, {"drawing": None, "process": None}]
+card = ApprovalCard(
+    title="确认报工", summary="逐行选择图号和工序",
+    fields=[
+        CardField(key="workshop", label="车间", value="A"),
+        CardField(key="items", label="报工明细", type="table", editable=True,
+                  rows_editable=False, columns=columns, value=rows),
+    ],
+    snapshot={"items": rows},
+)
 ```
 
 在 `approval_flow` 注册 `options={"items.drawing": search_drawings, "items.process": search_processes}`。处理函数通过 `ctx.column_key` 识别列，按 `ctx.dependencies["row.drawing"]` 和 `ctx.dependencies["form.workshop"]` 查询工序。固定明细用 `rows_editable=False`，按原顺序保留行。只读同行依赖仅支持固定明细。静态卡和已有顶层查询无需增加列键。

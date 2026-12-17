@@ -275,14 +275,16 @@ class ChatsAPI:
 
         表格列传 field_key=表字段键、column_key=列键，依赖名保留 row. 或
         form. 前缀。顶层选择不传 column_key。dependencies 只传 depends_on
-        声明的字段及当前值。默认查第一页，
-        每页 50 项。keyword 支持空串。回显时改传 values（1–50 个不同的
+        声明的字段及当前值。默认查第一页，每页 1–50 项，默认 50 项。
+        keyword 最多 200 字符，支持空串。回显时改传 values（1–50 个不同的
         选项值），不能同时指定关键词或分页参数。选项 ID 和依赖值的数值
         绝对值不能超过 9007199254740991，长数字 ID 从源头使用字符串。
         """
+        if not isinstance(field_key, str) or not field_key.strip():
+            raise ValueError("field_key 不能为空")
         body: dict[str, Any] = {"field_key": field_key}
         if column_key is not None:
-            if not column_key.strip():
+            if not isinstance(column_key, str) or not column_key.strip():
                 raise ValueError("column_key 不能为空")
             body["column_key"] = column_key
         if dependencies is not None:
@@ -290,6 +292,12 @@ class ChatsAPI:
                 _validate_option_id(value)
             body["dependencies"] = dependencies
         if values is None:
+            if keyword is not None and (not isinstance(keyword, str) or len(keyword) > 200):
+                raise ValueError("keyword 必须是最多 200 个字符的字符串")
+            if page is not None and (type(page) is not int or page < 1):
+                raise ValueError("page 必须是正整数")
+            if page_size is not None and (type(page_size) is not int or not 1 <= page_size <= 50):
+                raise ValueError("page_size 必须是 1 到 50 的整数")
             body.update(
                 keyword="" if keyword is None else keyword,
                 page=1 if page is None else page,
@@ -298,8 +306,12 @@ class ChatsAPI:
         else:
             if keyword is not None or page is not None or page_size is not None:
                 raise ValueError("values 不能与 keyword、page 或 page_size 同时使用")
+            if not isinstance(values, list) or not 1 <= len(values) <= 50:
+                raise ValueError("values 必须是包含 1 到 50 个选项 ID 的数组")
             for value in values:
                 _validate_option_id(value)
+            if len(set(values)) != len(values):
+                raise ValueError("values 中的选项 ID 不能重复")
             body["values"] = values
         raw = await self._request(
             "POST", f"{_CHAT_PATH}/approvals/{segment(approval_id)}/options", json=body

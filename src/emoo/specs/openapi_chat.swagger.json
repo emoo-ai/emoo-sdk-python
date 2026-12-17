@@ -291,6 +291,10 @@
       "QueryApprovalOptionsRequest": {
         "type": "object",
         "required": ["field_key"],
+        "not": {
+          "required": ["values"],
+          "anyOf": [{ "required": ["keyword"] }, { "required": ["page"] }, { "required": ["page_size"] }]
+        },
         "properties": {
           "field_key": { "type": "string", "minLength": 1, "description": "审批卡上的远程选择字段键或表格字段键" },
           "column_key": { "type": "string", "minLength": 1, "description": "仅查询表格时提供，对应表内的远程选择列。示例为 field_key=items、column_key=process。" },

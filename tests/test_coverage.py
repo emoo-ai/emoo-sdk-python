@@ -253,6 +253,7 @@ def test_typed_models_keep_documented_fields():
 def test_skill_methods_are_discoverable():
     for operation, method in (
         ("listRecords", "kb_table_records.list_all"),
+        ("queryApprovalOptions", "chats.query_approval_options"),
         ("pushMessage", "todos.send"),
         ("deleteMessage", "todos.delete"),
     ):

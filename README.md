@@ -255,11 +255,11 @@ page = await user.chats.query_approval_options(
 
 历史卡的 `state.selected_table_options` 可为空，存在时按表格字段键、最终行下标、列键取选项数组。表格列和顶层字段均保留原始 ID 类型。
 
-默认从第 1 页开始，每页 50 项。`page.has_more` 为真时加上 `page=2` 取下一页。回显时用 `values=["1888888888888888889"]` 替换关键词和分页参数。选项 ID 和依赖值可用非空字符串或绝对值不超过 `9007199254740991` 的有限数值。长数字 ID 从业务系统取出时就使用字符串，避免浏览器舍入。审批人确认后，用原始 `value` 提交 `field_values`，包括数值 `0`。已审批卡可从 `ApprovalState.selected_options` 按字段键读取保存的选项，旧卡该属性为 `None`。
+关键词最多 200 个字符。默认从第 1 页开始，每页最多 50 项。`page.has_more` 为真时加上 `page=2` 取下一页。回显时用 `values=["1888888888888888889"]` 替换关键词和分页参数，每批传 1 到 50 个不同的 ID。选项 ID 和依赖值可用非空字符串或绝对值不超过 `9007199254740991` 的有限数值。长数字 ID 从业务系统取出时就使用字符串，避免浏览器舍入。审批人确认后，用原始 `value` 提交 `field_values`，包括数值 `0`。已审批卡可从 `ApprovalState.selected_options` 按字段键读取保存的选项，旧卡该属性为 `None`。
 
 **由 Agent 发卡**时，先升级平台和 Agent 模板并配置 Webhook 认证。顶层可编辑 `select` 可设 `remote=True`，支持多选，不支持 `allow_other`。模板用 `execution_value=SelectExecution.raw()` 保留数值 ID，并在 `snapshot` 保存同名初值。见[图号与工序的完整字段示例](https://github.com/emoo-ai/emoo-sdk-python/blob/main/src/emoo/SKILL.md#审批卡下拉搜索)。
 
-平台向该 Agent 的 `approval_callback_url` 发送只读 `approval_options` 事件。模板按字段分派给已注册的查询函数。函数按操作人权限和当前依赖查询业务系统，`ctx.values` 有值时按 ID 精确复核，避免在回调里再次调用 `query_approval_options`。旧 Agent 沿用静态 `options`。
+用 `python -m emoo schema createAgent` 离线查看发卡格式以及选项查询、审批决策两种回调。平台向该 Agent 的 `approval_callback_url` 发送只读 `approval_options` 事件。模板按字段分派给已注册的查询函数。函数按操作人权限和当前依赖查询业务系统，`ctx.values` 有值时按 ID 精确复核，避免在回调里再次调用 `query_approval_options`。旧 Agent 沿用静态 `options`。
 
 用 `await user.chats.download_generated_file(token)` 下载本人会话中的生成文件，原样传入 `file_token`（包括 `ver-` 前缀）。新版随会话长期保留文件。会话已删除、文件不存在或非本人访问都会抛出 `EmooError`，且 `status_code == 404`。旧版临时文件过期也可能返回 404，不能据此判断具体原因。
 

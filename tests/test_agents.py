@@ -2,14 +2,13 @@
 
 import time
 import json
-from importlib.resources import files
 from typing import Any
 
 import httpx
 import pytest
 import respx
 
-from emoo import Emoo, EmooError
+from emoo import Emoo, EmooError, describe
 from emoo._base import OAUTH_TOKEN_PATH
 from emoo.agents import (
     Agent,
@@ -78,13 +77,17 @@ def _query_of(route) -> dict[str, str]:
     return dict(route.calls.last.request.url.params)
 
 
-def test_approval_datetime_is_top_level_only() -> None:
-    # 审批协议是独立组件，管理接口的 operationId 不直接引用它。
-    spec = files("emoo").joinpath("specs/openapi_agent.swagger.json")
-    schemas = json.loads(spec.read_text(encoding="utf-8"))["components"]["schemas"]
+@pytest.mark.parametrize("operation", ["createAgent", "partialUpdateAgent"])
+def test_webhook_schema_includes_approval_callbacks(operation):
+    schemas = describe(operation)["components"]["schemas"]
+    assert {"ApprovalRequest", "ApprovalDecisionCallback", "ApprovalOptionsCallback"} <= schemas.keys()
+    assert schemas["ApprovalField"]["properties"]["remote"]["type"] == "boolean"
+    assert schemas["ApprovalOptionsCallback"]["properties"]["type"]["enum"] == ["approval_options"]
     field_type = schemas["ApprovalField"]["properties"]["type"]
     assert {"date", "datetime"} <= set(field_type["enum"])
-    # columns 递归引用 ApprovalField，列类型限制只在说明中表达。
+    column = schemas["ApprovalField"]["properties"]["columns"]["items"]
+    allowed = next(part["properties"]["type"]["enum"] for part in column["allOf"] if "properties" in part)
+    assert set(allowed) == {"text", "number", "select", "date", "file", "member", "role", "audience"}
     assert "YYYY-MM-DD HH:mm" in field_type["description"]
     assert "不能作为表格列" in field_type["description"]
 
