@@ -71,6 +71,8 @@ def publish(folder: Path, env: Mapping[str, str]) -> str | None:
             raise RuntimeError("无法确认发布状态")
     gh("release", "upload", tag, "--clobber", *map(str, assets))
     head = gh("api", f"{base}/commits/main", "--jq", ".sha")
+    if automatic and head != sha:
+        raise RuntimeError("上传期间 main 已更新，保留草稿，停止自动发布")
     latest = "--latest" if head == sha else "--latest=false"
     gh("release", "edit", tag, "--draft=false", latest)
     print(f"{tag} 发布完成")

@@ -59,9 +59,10 @@ def test_release_retry_and_conflict(candidate, monkeypatch, event, visibility):
         del env["RELEASE_TAG"], env["EXPECTED_VISIBILITY"]
     refs, calls = [], []
     draft = None
+    head = "first"
 
     def fake(*args):
-        nonlocal draft
+        nonlocal draft, head
         calls.append(args)
         if args[0] == "api":
             if args[-1] == ".visibility":
@@ -71,7 +72,7 @@ def test_release_retry_and_conflict(candidate, monkeypatch, event, visibility):
             if "matching-refs" in args[1]:
                 return json.dumps(refs)
             if "commits/main" in args[1]:
-                return "first"
+                return head
             assert args[-1] == "sha=first"
             refs.append(dict(ref="refs/tags/v0.1.2", object={"sha": "first"}))
         elif args[1] == "view":
@@ -83,16 +84,20 @@ def test_release_retry_and_conflict(candidate, monkeypatch, event, visibility):
             draft = "true"
         elif args[1] == "upload":
             if sum(c[1] == "upload" for c in calls) == 1:
-                raise RuntimeError("interrupted")
+                if event == "push":
+                    head = "new"
+                else:
+                    raise RuntimeError("interrupted")
         elif args[1] == "edit":
             assert "--latest" in args
             draft = "false"
         return ""
 
     monkeypatch.setattr(release, "gh", fake)
-    with pytest.raises(RuntimeError, match="interrupted"):
+    with pytest.raises(RuntimeError, match="main 已更新" if event == "push" else "interrupted"):
         release.publish(folder, env)
     assert draft == "true"
+    head = "first"
     assert release.publish(folder, env) == "v0.1.2"
     assert draft == "false"
     assert release.publish(folder, env) == "v0.1.2"
