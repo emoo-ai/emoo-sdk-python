@@ -31,6 +31,7 @@ _METHODS = {
     "stopGeneration": ["chats.stop_generation"],
     "feedbackMessage": ["chats.set_feedback"],
     "getMessageToolCalls": ["chats.tool_calls"],
+    "queryApprovalOptions": ["chats.query_approval_options"],
     "decideApproval": ["chats.decide_approval"],
     "reviseApproval": ["chats.revise_approval"],
     "downloadGeneratedFile": ["chats.download_generated_file"],

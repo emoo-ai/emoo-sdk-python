@@ -25,6 +25,8 @@ __all__ = [
     "RefFileInfo",
     "AgentBrief",
     "ToolCall",
+    "ApprovalOption",
+    "ApprovalOptionsPage",
     "ApprovalState",
     "ReviseUpdate",
     "ReviseResult",
@@ -106,6 +108,21 @@ class AgentBrief(BaseModel):
     is_custom: bool | None = None
 
 
+class ApprovalOption(BaseModel):
+    """审批选项。展示 label，提交时保留 value 的原始类型。"""
+
+    value: str | int | float
+    label: str
+    color: str | None = None
+
+
+class ApprovalOptionsPage(BaseModel):
+    """待审批卡的远程候选项。has_more 为真时可以继续查询下一页。"""
+
+    options: list[ApprovalOption]
+    has_more: bool
+
+
 class ApprovalState(BaseModel):
     """审批卡状态（decide 响应 / 卡片消息内嵌状态，chat swagger 2.0.0 起
     ChatMessage.approval $ref 本结构）。
@@ -116,6 +133,7 @@ class ApprovalState(BaseModel):
     进度）；executor_type ∈ webhook/internal（webhook=协议 v1 卡（外部
     agent），internal=内部工具意图卡）。均保持字符串透传。`execution` 仅
     decide 响应携带（同步执行结果，结构未定义 → dict）。
+    `selected_options` 按字段键保存批准时核验的远程选项，旧卡为 None。
     """
 
     approval_id: str | None = None
@@ -128,6 +146,7 @@ class ApprovalState(BaseModel):
     decided_at: datetime | None = None
     expires_at: datetime | None = None
     field_values: dict[str, Any] | None = None
+    selected_options: dict[str, list[ApprovalOption]] | None = None
     execution: dict[str, Any] | None = None
 
 

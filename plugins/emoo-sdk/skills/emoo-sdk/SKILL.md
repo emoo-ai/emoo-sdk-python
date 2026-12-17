@@ -1,6 +1,6 @@
 ---
 name: emoo-sdk
-description: 帮开发者把 EMOO 接到 Python 应用或空项目。支持用虚构资料试查出差规定、年假与报销，集成企业搜索、知识库、Base 数据表、单点登录、消息、待办、对话和接口排错。Use for EMOO Python integrations and offline demos. 普通查制度、仅画界面和与 EMOO 无关的搜索无需使用。
+description: 帮开发者把 EMOO 接到 Python 应用或空项目。支持用虚构资料试查出差规定、年假与报销，集成企业搜索、知识库、Base 数据表、单点登录、消息、待办、对话、审批卡和接口排错。Use for EMOO Python integrations and offline demos. 普通查制度、仅画界面和与 EMOO 无关的搜索无需使用。
 ---
 
 # EMOO AI 开发助手
@@ -74,5 +74,31 @@ async def count_for_key(api, workspace_id, keyword):
 - 待办创建、更新和推送建议传带时区的 due_at。新版 EMOO 可同时传 due_has_time=True 表示到点截止（含午夜），False 表示当天结束后截止。直发 work_items.send 用日期或上海时间到分钟的文本区分精度。兼容旧版时省略 due_has_time，直发只传日期。
 - 普通对话用 chats.send_message，流式用 chats.stream_message。批量写入检查逐项结果。
 - 方法不确定时运行 `python -m emoo schema` 查 operationId，再运行 `python -m emoo schema listRecords` 查看这一项的字段、响应和 python_methods。目录权限缺失时不能推断有权。通用调用示例为 `await user.call("listRecords", body={"table_key": key})`，路径和查询参数分别传 path、query。返回值已经解开 data，HTTP 200 的业务失败也会抛 EmooError。
+
+## 审批卡下拉搜索
+
+**Agent 发卡时**，静态 `select` 下拉默认搜索卡内 `options`，少量选项也要下拉时加 `display="dropdown"`。旧 Agent 继续用静态选项。先升级平台和 Agent 模板，配置 Webhook 认证，再启用远程搜索。
+
+下面的代码用于 Agent 模板。每个可编辑字段都在 `snapshot` 保留同名初值，未选时单选用 `None`，多选用 `[]`。`SelectExecution.raw()` 保留原始 ID 类型。
+
+```python
+from app.agents.approvals import ApprovalCard, CardField, SelectExecution
+
+card = ApprovalCard(
+    title="确认报工", summary="先选图号，再选工序",
+    fields=[
+        CardField(key="drawing_no", label="图号", type="select", editable=True,
+                  required=True, remote=True, execution_value=SelectExecution.raw()),
+        CardField(key="process_id", label="工序", type="select", editable=True,
+                  required=True, remote=True, depends_on=["drawing_no"],
+                  execution_value=SelectExecution.raw()),
+    ],
+    snapshot={"drawing_no": None, "process_id": None},
+)
+```
+
+在 `approval_flow` 传 `options={"drawing_no": search_drawings, "process_id": search_processes}`。两个异步函数都要按 `ctx.open_id` 和 `ctx.perms` 限定范围，工序还要匹配 `ctx.dependencies["drawing_no"]`。`ctx.values is not None` 时按 ID 精确查询，只返回其中仍可选的项，`has_more=False`。否则按 `ctx.keyword`、`ctx.page`、`ctx.page_size` 分页。示例返回 `{"options": [{"value": 12, "label": "激光焊接"}], "has_more": False}`。直接查业务系统，避免在回调中再次调用平台的选项接口造成递归。
+
+**自己渲染审批卡时**，先查 `python -m emoo schema queryApprovalOptions`。用审批人身份调用 `page = await user.chats.query_approval_options(approval_id, field_key="process_id", dependencies={"drawing_no": "A12001"}, keyword="焊")`。只传声明的依赖值，图号变化就清空工序。展示 `page.options` 中的 `label`，保留原始 `value`。默认每页 50 项，按 `page.has_more` 翻页。回显时改传 `values=[12]`，省略关键词和分页。查询不触发审批，只有用户明确确认后才调用 `decide_approval`。
 
 先用模拟响应验证代码。对真实工作区的发送、写入、删除必须在用户授权范围内执行。汇报时区分模拟验证与实际联调。

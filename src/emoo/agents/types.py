@@ -47,7 +47,8 @@ class WebhookConfig(BaseModel, hide_input_in_errors=True):
     把文件解析成文本塞进 ref_docs；`send_raw_url` 把原始文件预签名 URL 放进
     payload.attachments（24h 有效，无需认证）。
 
-    `approval_callback_url`：审批回调地址（协议 v1）。
+    `approval_callback_url` 接收审批决策。启用远程选项时，同一地址还需
+    按 `type="approval_options"` 分派同步只读查询。
     """
 
     webhook_url: str = Field(repr=False)

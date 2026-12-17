@@ -13,7 +13,7 @@ swagger v1.3.0 新增（首页外皮定制）：
 - `stop_generation`：流式回答取消生成（幂等）
 - `set_feedback`：消息点赞/点踩/取消
 - `tool_calls`：消息工具调用详情（执行过程的工具卡片还原；回答下方的结果卡读 `history` 的 `ChatMessage.results`）
-- `decide_approval` / `revise_approval`：审批卡决策/修订
+- `query_approval_options` / `decide_approval` / `revise_approval`：审批卡选项查询、决策、修订
 - `download_generated_file`：生成文件下载（二进制流，文件随会话长期保留）
 
 服务身份主动推送使用 call("addAgentMessage", body=...)。
@@ -35,6 +35,7 @@ from typing import Any, AsyncIterator, Literal
 
 from .._base import segment, EmooError
 from .types import (
+    ApprovalOptionsPage,
     ApprovalState,
     ChatHistoryPage,
     ChatInfo,
@@ -256,6 +257,41 @@ class ChatsAPI:
             "GET", f"{_CHAT_PATH}/messages/{segment(message_id)}/tool-calls"
         )
         return [ToolCall.model_validate(tc) for tc in raw]
+
+    async def query_approval_options(
+        self,
+        approval_id: str,
+        *,
+        field_key: str,
+        dependencies: dict[str, str | int | float] | None = None,
+        keyword: str | None = None,
+        page: int | None = None,
+        page_size: int | None = None,
+        values: list[str | int | float] | None = None,
+    ) -> ApprovalOptionsPage:
+        """查询本人待审批卡上 remote=true 的 select 候选，不提交决策。
+
+        dependencies 只传 depends_on 声明的字段及当前值。默认查第一页，
+        每页 50 项。keyword 支持空串。回显时改传 values（1–50 个不同的
+        选项值），不能同时指定关键词或分页参数。
+        """
+        body: dict[str, Any] = {"field_key": field_key}
+        if dependencies is not None:
+            body["dependencies"] = dependencies
+        if values is None:
+            body.update(
+                keyword="" if keyword is None else keyword,
+                page=1 if page is None else page,
+                page_size=50 if page_size is None else page_size,
+            )
+        else:
+            if keyword is not None or page is not None or page_size is not None:
+                raise ValueError("values 不能与 keyword、page 或 page_size 同时使用")
+            body["values"] = values
+        raw = await self._request(
+            "POST", f"{_CHAT_PATH}/approvals/{segment(approval_id)}/options", json=body
+        )
+        return ApprovalOptionsPage.model_validate(raw)
 
     async def decide_approval(
         self,

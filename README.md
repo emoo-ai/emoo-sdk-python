@@ -234,11 +234,27 @@ await user.work_items.update(item["id"], due_at=midnight, due_has_time=False)
 
 审批卡的 `date` 值用 `YYYY-MM-DD`。新版支持顶层 `datetime` 字段，值用 `YYYY-MM-DD HH:mm`（如 `2026-12-10 15:30`），表格列不能使用 `datetime`。SDK 原样传递这些字符串。兼容旧版时请使用 `date`。
 
+**在自己的页面展示审批卡**时，静态 `select` 直接过滤卡内的 `options`。对本人待审批卡的远程字段，用审批人的客户端查询。下面的工序字段声明了 `depends_on=["drawing_no"]`，图号变化时需清空已选工序并重新查询。
+
+```python
+page = await user.chats.query_approval_options(
+    approval_id, field_key="process_id",
+    dependencies={"drawing_no": "A12001"}, keyword="焊",
+)
+choices = [(option.value, option.label) for option in page.options]
+```
+
+默认从第 1 页开始，每页 50 项。`page.has_more` 为真时加上 `page=2` 取下一页。回显时用 `values=["P001"]` 替换关键词和分页参数。审批人确认后，用原始 `value` 提交 `field_values`。已审批卡可从 `ApprovalState.selected_options` 按字段键读取保存的选项，旧卡该属性为 `None`。
+
+**由 Agent 发卡**时，先升级平台和 Agent 模板并配置 Webhook 认证。顶层可编辑 `select` 可设 `remote=True`，支持多选，不支持 `allow_other`。模板用 `execution_value=SelectExecution.raw()` 保留数值 ID，并在 `snapshot` 保存同名初值。见[图号与工序的完整字段示例](https://github.com/emoo-ai/emoo-sdk-python/blob/main/src/emoo/SKILL.md#审批卡下拉搜索)。
+
+平台向该 Agent 的 `approval_callback_url` 发送只读 `approval_options` 事件。模板按字段分派给已注册的查询函数。函数按操作人权限和当前依赖查询业务系统，`ctx.values` 有值时按 ID 精确复核，避免在回调里再次调用 `query_approval_options`。旧 Agent 沿用静态 `options`。
+
 用 `await user.chats.download_generated_file(token)` 下载本人会话中的生成文件，原样传入 `file_token`（包括 `ver-` 前缀）。新版随会话长期保留文件。会话已删除、文件不存在或非本人访问都会抛出 `EmooError`，且 `status_code == 404`。旧版临时文件过期也可能返回 404，不能据此判断具体原因。
 
 ## 接口范围
 
-随包契约对应 103 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
+随包契约对应 104 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
 
 ### 在 EMOO 中联调本地智能体
 

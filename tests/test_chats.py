@@ -13,6 +13,8 @@ import respx
 from emoo import Emoo, EmooError
 from emoo._base import OAUTH_TOKEN_PATH
 from emoo.chats import (
+    ApprovalOption,
+    ApprovalOptionsPage,
     ChatInfo,
     ChatListResult,
     ChatMessageResult,
@@ -824,6 +826,7 @@ async def test_history_paginated_groups() -> None:
         assert assistant_msg.approval.approval_id == "appr_9"
         assert assistant_msg.approval.status == "pending"
         assert assistant_msg.approval.executor_type == "webhook"
+        assert assistant_msg.approval.selected_options is None
         assert user_msg.approval is None
     await client.close()
 
@@ -1183,14 +1186,62 @@ async def test_tool_calls_generate_file_dict_result() -> None:
 
 
 # --------------------------------------------------------------------------
-# swagger v1.3.0：decide_approval / revise_approval
+# 审批卡候选查询、决策与修订
 # --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("args", [
+    pytest.param({}, id="first-page"),
+    pytest.param(
+        {"keyword": "焊", "dependencies": {"drawing_no": "A12001"}, "page": 2, "page_size": 10},
+        id="dependent-search",
+    ),
+    pytest.param({"values": [0, "001"], "dependencies": {"drawing_no": 0}}, id="resolve-no-pagination"),
+])
+async def test_query_approval_options(args) -> None:
+    body = args or {"keyword": "", "page": 1, "page_size": 50}
+    options = [
+        {"value": 0, "label": "焊接", "color": "#123abc"},
+        {"value": "001", "label": "焊缝检测"},
+    ]
+    has_more = "values" not in args
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/chat/approvals/appr_1/options").respond(
+            json=_envelope({"options": options, "has_more": has_more})
+        )
+        page = await client.chats.query_approval_options("appr_1", field_key="process_id", **args)
+        assert _body_of(route) == {"field_key": "process_id", **body}
+        assert route.calls.last.request.headers["Emoo-User-Id"] == DEFAULT_USER_ID
+        assert isinstance(page, ApprovalOptionsPage)
+        assert page.has_more is has_more
+        assert [item.model_dump(exclude_none=True) for item in page.options] == options
+
+
+@pytest.mark.parametrize("search", [{"keyword": ""}, {"page": 1}, {"page_size": 50}])
+async def test_query_approval_options_rejects_mixed_modes(search) -> None:
+    async with _client() as client, respx.mock() as router:
+        with pytest.raises(ValueError, match="values"):
+            await client.chats.query_approval_options(
+                "appr_1", field_key="process_id", values=["P001"], **search
+            )
+        assert not router.calls
+
+
+async def test_query_approval_options_failure_is_not_empty_page() -> None:
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        router.post("/open-api/v1/chat/approvals/appr_1/options").respond(
+            json={"code": 4230, "message": "approval_field_values_invalid", "data": None}
+        )
+        with pytest.raises(EmooError) as exc:
+            await client.chats.query_approval_options("appr_1", field_key="drawing_no")
+        assert exc.value.code == 4230
 
 
 @pytest.mark.asyncio
 async def test_decide_approval_with_field_values() -> None:
     client = _client()
-    values = {"due_date": "2026-12-01", "start_at": "2026-12-01 00:00"}
+    values = {"due_date": "2026-12-01", "start_at": "2026-12-01 00:00", "process_id": "P001"}
+    selected = {"value": "P001", "label": "激光焊接"}
     with respx.mock(base_url=BASE_URL) as router:
         route = router.post("/open-api/v1/chat/approvals/appr_1/decide").mock(
             return_value=httpx.Response(
@@ -1205,6 +1256,7 @@ async def test_decide_approval_with_field_values() -> None:
                         "decided_at": "2026-01-01T00:00:00Z",
                         "expires_at": "2026-01-02T00:00:00Z",
                         "field_values": values,
+                        "selected_options": {"process_id": [selected]},
                         "execution": {"rows_written": 3},
                     }
                 ),
@@ -1221,6 +1273,7 @@ async def test_decide_approval_with_field_values() -> None:
             "field_values": values,
         }
         assert state.field_values == values
+        assert state.selected_options == {"process_id": [ApprovalOption(**selected)]}
         assert state.status == "approved"
         assert state.execution_status == "succeeded"
         assert state.execution == {"rows_written": 3}
