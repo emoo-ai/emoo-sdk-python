@@ -198,12 +198,26 @@ async def test_named_methods_cover_public_inputs():
             assert not expected - supplied, (name, expected - supplied)
 
 
-async def test_employee_numbers_are_preserved_in_requests_results_and_offline_docs():
+@pytest.mark.parametrize("operation, schema_name", [
+    ("listWsUsers", "WsUserInfo"),
+    ("batchGetWsUsers", "WsUserInfo"),
+    ("updateWsUsers", "UpdateWsUserItem"),
+    ("updateWsUsers", "UpdateWsUserFailedItem"),
+])
+def test_employee_number_is_declared_in_packaged_spec(operation, schema_name):
+    schema = _index()[operation][3]["components"]["schemas"][schema_name]
+    assert describe(operation)["components"]["schemas"][schema_name] == schema
+    number = schema["properties"]["employee_no"]
+    assert number["type"] == "string" and number["nullable"] is True
+    assert number["maxLength"] == 100
+    assert "employee_no" not in schema["required"]
+    if schema_name == "UpdateWsUserFailedItem":
+        assert "employee_no_exists" in schema["properties"]["failed_type"]["enum"]
+
+
+async def test_employee_numbers_are_preserved_in_requests_and_results():
     from emoo.contacts import UpdateWsUserItem
 
-    schemas = describe("updateWsUsers")["components"]["schemas"]
-    assert "employee_no" in schemas["UpdateWsUserItem"]["properties"]
-    assert "employee_no_exists" in schemas["UpdateWsUserFailedItem"]["properties"]["failed_type"]["enum"]
     async with Emoo(BASE_URL, api_key="emoo_fixed") as api, respx.mock(base_url=BASE_URL + "/open-api/v1") as r:
         user = dict(open_id="a", employee_no="001", workspace_id=1, is_active=True, ws_user_type=1)
         r.post("/ws-user/batch-get").respond(json=envelope([user]))

@@ -54,6 +54,7 @@
           },
           "email": { "type": "string", "nullable": true },
           "mobile_num": { "type": "string", "nullable": true },
+          "employee_no": { "type": "string", "nullable": true, "maxLength": 100, "description": "成员工号，未设置时为 null。" },
           "avatar_url": { "type": "string", "description": "头像 URL（7 天有效期签名 URL，无头像为空字符串）" },
           "ext_info": { "type": "object", "nullable": true, "description": "扩展信息" }
         },
@@ -125,6 +126,7 @@
         "properties": {
           "open_id": { "type": "string", "description": "用户 open_id（必填，不能为空字符串）" },
           "ws_username": { "type": "string", "nullable": true, "maxLength": 100, "description": "用户名，最长 100 字符，允许空串" },
+          "employee_no": { "type": "string", "nullable": true, "maxLength": 100, "description": "成员工号，在当前工作区内唯一。省略或传 null 保留原值，去除首尾空白后为空字符串则清除。" },
           "ext_info": { "type": "object", "nullable": true, "description": "扩展信息，默认 null" }
         },
         "required": ["open_id"]
@@ -140,11 +142,12 @@
         "properties": {
           "open_id": { "type": "string", "description": "失败的 open_id" },
           "ws_username": { "type": "string", "nullable": true },
+          "employee_no": { "type": "string", "nullable": true, "maxLength": 100, "description": "本次提交的工号，省略时为 null。" },
           "ext_info": { "type": "object", "nullable": true },
           "failed_type": {
             "type": "string",
-            "enum": ["open_id_not_found"],
-            "description": "失败原因枚举：open_id_not_found=该 open_id 在当前 workspace 不存在"
+            "enum": ["open_id_not_found", "employee_no_exists"],
+            "description": "open_id_not_found 表示当前工作区没有该成员，employee_no_exists 表示工号已被当前工作区其他成员占用。"
           }
         },
         "required": ["open_id", "failed_type"]
@@ -336,7 +339,7 @@
       "get": {
         "tags": ["用户管理"],
         "summary": "获取工作区用户列表",
-        "description": "分页返回当前工作区下的用户列表，支持关键词搜索。\n\n- 需要 WS_USER VIEW 权限。\n- ws_username 缺失时按 display_name / username / mobile_num 顺序回退。\n- ws_group_list / email / mobile_num / ext_info 可能为 null。",
+        "description": "分页返回当前工作区下的用户列表，支持关键词搜索。\n\n- 需要 WS_USER VIEW 权限。\n- ws_username 缺失时按 display_name / username / mobile_num 顺序回退。\n- ws_group_list / email / mobile_num / employee_no / ext_info 可能为 null。",
         "operationId": "listWsUsers",
         "parameters": [
           { "name": "keyword", "in": "query", "required": false, "schema": { "type": "string" }, "description": "搜索关键词" },
@@ -357,7 +360,7 @@
                         "total": 50, "page_size": 50, "current_page": 1, "total_pages": 1,
                         "results": [{
                           "open_id": "ou_xxx", "user_id": 1, "is_active": true, "workspace_id": 1,
-                          "ws_user_type": 1, "ws_username": "张三",
+                          "ws_user_type": 1, "ws_username": "张三", "employee_no": "E001",
                           "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z",
                           "ws_group_list": [{ "id": 1, "group_name": "技术部", "workspace_id": 1 }],
                           "email": "zhangsan@example.com", "mobile_num": "13800000001", "avatar_url": "https://cdn.emooai.com/avatar/u1.png?X-Amz-Signature=xxx", "ext_info": null
@@ -382,7 +385,7 @@
       "put": {
         "tags": ["用户管理"],
         "summary": "批量更新用户信息",
-        "description": "请求体为数组，每个元素更新一个用户。\n\n- 需要 WS_USER EDIT 权限。\n- open_id 必填，ws_username / ext_info 可选。\n- **响应 data 是失败条目数组**（含 failed_type），成功时为 `[]`；不会整体回滚，调用方需检查数组是否为空判断全成功。",
+        "description": "请求体为数组，每个元素更新一个用户。\n\n- 需要 WS_USER EDIT 权限。\n- open_id 必填，ws_username / employee_no / ext_info 可选。\n- **响应 data 是失败条目数组**（含 failed_type），成功时为 `[]`；不会整体回滚，调用方需检查数组是否为空判断全成功。",
         "operationId": "updateWsUsers",
         "requestBody": {
           "required": true,
@@ -390,7 +393,8 @@
             "application/json": {
               "schema": { "$ref": "#/components/schemas/UpdateWsUserRequest" },
               "example": [
-                { "open_id": "ou_xxx", "ws_username": "张三", "ext_info": { "department": "技术部" } },
+                { "open_id": "ou_xxx", "ws_username": "张三", "employee_no": "E001", "ext_info": { "department": "技术部" } },
+                { "open_id": "ou_other", "employee_no": "E001" },
                 { "open_id": "ou_unknown", "ws_username": "不存在的人" }
               ]
             }
@@ -398,7 +402,7 @@
         },
         "responses": {
           "200": {
-            "description": "成功（code=200）。可能错误码：\n- 4006 workspace_not_found\n- 4084 invalid_open_api_user_id\n\n注意：单条用户不存在不会返 4xxx，而是进入响应 data 失败数组（failed_type=open_id_not_found）。",
+            "description": "成功（code=200）。可能错误码：\n- 4006 workspace_not_found\n- 4084 invalid_open_api_user_id\n\n成员不存在（open_id_not_found）或工号已被占用（employee_no_exists）时，data 中返回对应的失败条目。",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/UpdateWsUserResponse" },
@@ -412,7 +416,8 @@
                     "value": {
                       "code": 200, "message": "success",
                       "data": [
-                        { "open_id": "ou_unknown", "ws_username": "不存在的人", "ext_info": null, "failed_type": "open_id_not_found" }
+                        { "open_id": "ou_other", "ws_username": null, "employee_no": "E001", "ext_info": null, "failed_type": "employee_no_exists" },
+                        { "open_id": "ou_unknown", "ws_username": "不存在的人", "employee_no": null, "ext_info": null, "failed_type": "open_id_not_found" }
                       ]
                     }
                   }
@@ -425,7 +430,7 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
           },
           "400": {
-            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：请求体非数组、某条 open_id 缺失或为空串、ws_username 超过 100 字符。",
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：请求体非数组、某条 open_id 缺失或为空串、ws_username 或 employee_no 超过 100 字符。",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
           }
         }
@@ -486,7 +491,7 @@
                       "data": [
                         {
                           "open_id": "ou_xxx", "user_id": 1, "is_active": true, "workspace_id": 1,
-                          "ws_user_type": 1, "ws_username": "张三",
+                          "ws_user_type": 1, "ws_username": "张三", "employee_no": "E001",
                           "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z",
                           "ws_group_list": [{ "id": 1, "group_name": "技术部", "workspace_id": 1 }],
                           "email": "zhangsan@example.com", "mobile_num": "13800000001", "avatar_url": "https://cdn.emooai.com/avatar/u1.png?X-Amz-Signature=xxx", "ext_info": null
