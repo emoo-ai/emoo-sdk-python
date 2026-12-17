@@ -122,6 +122,24 @@ card = ApprovalCard(
 
 在 `approval_flow` 传 `options={"drawing_no": search_drawings, "process_id": search_processes}`。两个异步函数都要按 `ctx.open_id` 和 `ctx.perms` 限定范围，工序还要匹配 `ctx.dependencies["drawing_no"]`。`ctx.values is not None` 时按 ID 精确查询，只返回其中仍可选的项，`has_more=False`。否则按 `ctx.keyword`、`ctx.page`、`ctx.page_size` 分页。示例返回 `{"options": [{"value": "1888888888888888889", "label": "激光焊接"}], "has_more": False}`。直接查业务系统，避免在回调中再次调用平台的选项接口造成递归。
 
+**多行明细整单确认**用一张 `type="table"` 卡。表格和列都要开启 `editable=True`。同一行用 `row.`，卡片顶层用 `form.`，例如在表格 `items` 的 `columns` 中声明下面的列。卡片顶层还需定义 `workshop` 字段。
+
+```python
+from app.agents.approvals import TableColumn, SelectExecution
+
+columns = [
+    TableColumn(key="drawing", label="图号", type="select", editable=True,
+                remote=True, required=True, execution_value=SelectExecution.raw()),
+    TableColumn(key="process", label="工序", type="select", editable=True,
+                remote=True, required=True, depends_on=["row.drawing", "form.workshop"],
+                execution_value=SelectExecution.raw()),
+]
+```
+
+在 `approval_flow` 注册 `options={"items.drawing": search_drawings, "items.process": search_processes}`。处理函数通过 `ctx.column_key` 识别列，按 `ctx.dependencies["row.drawing"]` 和 `ctx.dependencies["form.workshop"]` 查询工序。固定明细用 `rows_editable=False`，按原顺序保留行。只读同行依赖仅支持固定明细。静态卡和已有顶层查询无需增加列键。
+
 **自己渲染审批卡时**，先查 `python -m emoo schema queryApprovalOptions`。用审批人身份调用 `page = await user.chats.query_approval_options(approval_id, field_key="process_id", dependencies={"drawing_no": "A12001"}, keyword="焊")`。只传声明的依赖值，图号变化就清空工序。展示 `page.options` 中的 `label`，保留原始 `value`。默认每页 50 项，按 `page.has_more` 翻页。回显时改传 `values=["1888888888888888889"]`，省略关键词和分页。查询不触发审批，只有用户明确确认后才调用 `decide_approval`。
+
+自绘表格使用 `await user.chats.query_approval_options(approval_id, field_key="items", column_key="process", dependencies={"row.drawing":"A12001","form.workshop":"A"}, keyword="焊")`。修改某行图号只清空该行工序，修改车间则清空所有受影响的行。按列和相同依赖合并回显，每批最多 50 个 ID。历史标签读取 `state.selected_table_options`，按表键、最终行序和列键定位，缺少时回退卡片标签或原值。
 
 先用模拟响应验证代码。对真实工作区的发送、写入、删除必须在用户授权范围内执行。汇报时区分模拟验证与实际联调。

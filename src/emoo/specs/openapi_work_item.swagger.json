@@ -257,7 +257,7 @@
               "agent_message_info": { "$ref": "#/components/schemas/AgentMessageInfo" },
               "approval_request": {
                 "type": "object",
-                "description": "可选审批卡事件体（单对象，仅 agent 类型），字段与回合内 `approval_request` 事件完全一致（approval_id / title / summary / ttl_seconds / fields / actions / supersedes …，见审批协议文档 §1）。顶层可编辑 select 可设 remote=true 和 depends_on，须先支持 approval_options 回调。静态 select 可用 display=dropdown 强制下拉。落卡复用回合内逻辑：在收件人与该 agent 的会话里落 1 张卡 = 1 条 assistant 消息（新建或沿用 chat_id 指定的会话），待办照常落并指向该会话——首页只显示摘要，进入会话才渲染卡、在卡上决策。不能再带 files；浅校验不过或 approval_id 全局重复整条拒收 4015（data.reason=approval_request_invalid|approval_request_duplicate，invalid 附 data.detail），不落待办、不落卡。normal 类型带卡返回 4015（data.reason=approval_request_requires_agent）。提醒/重推同一张卡不要再带 approval_request（卡已在会话里，重复会 4015）",
+                "description": "可选审批卡事件体（单对象，仅 agent 类型），字段与回合内 `approval_request` 事件完全一致（approval_id / title / summary / ttl_seconds / fields / actions / supersedes …，见审批协议文档 §1）。顶层或表格中的可编辑 select 可设 remote=true 和 depends_on，须先支持 approval_options 回调。静态 select 可用 display=dropdown 强制下拉。落卡复用回合内逻辑：在收件人与该 agent 的会话里落 1 张卡 = 1 条 assistant 消息（新建或沿用 chat_id 指定的会话），待办照常落并指向该会话——首页只显示摘要，进入会话才渲染卡、在卡上决策。不能再带 files；浅校验不过或 approval_id 全局重复整条拒收 4015（data.reason=approval_request_invalid|approval_request_duplicate，invalid 附 data.detail），不落待办、不落卡。normal 类型带卡返回 4015（data.reason=approval_request_requires_agent）。提醒/重推同一张卡不要再带 approval_request（卡已在会话里，重复会 4015）",
                 "example": { "approval_id": "appr_9f3k2x8q", "title": "创建采购单", "summary": "共 3 项明细", "ttl_seconds": 3600, "fields": [] }
               }
             },

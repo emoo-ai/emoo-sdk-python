@@ -142,7 +142,9 @@ class ApprovalState(BaseModel):
     进度）；executor_type ∈ webhook/internal（webhook=协议 v1 卡（外部
     agent），internal=内部工具意图卡）。均保持字符串透传。`execution` 仅
     decide 响应携带（同步执行结果，结构未定义 → dict）。
-    `selected_options` 按字段键保存批准时核验的远程选项，旧卡为 None。
+    `selected_options` 按字段键保存批准时核验的顶层选项。表格选项存放在
+    `selected_table_options[表字段键][行下标][列键]`，与 field_values 行序相同。
+    旧卡这两个属性均可为 None。
     """
 
     approval_id: str | None = None
@@ -156,6 +158,7 @@ class ApprovalState(BaseModel):
     expires_at: datetime | None = None
     field_values: dict[str, Any] | None = None
     selected_options: dict[str, list[ApprovalOption]] | None = None
+    selected_table_options: dict[str, list[dict[str, list[ApprovalOption]]]] | None = None
     execution: dict[str, Any] | None = None
 
 

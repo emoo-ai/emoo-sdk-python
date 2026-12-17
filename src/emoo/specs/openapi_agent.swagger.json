@@ -228,8 +228,8 @@
           "old_value": { "nullable": true, "description": "变更前旧值，结构同 value，仅展示，不校验当前选项集合或长度上限。table 为表级对比（与当前行不同渲染旧表，不做单元格 diff）" },
           "multiple": { "type": "boolean", "default": false, "description": "select 是否允许多选" },
           "display": { "type": "string", "enum": ["auto", "dropdown"], "default": "auto", "description": "静态 select 含其他最多 4 项时默认平铺，dropdown 强制下拉。下拉默认支持搜索。" },
-          "remote": { "type": "boolean", "default": false, "description": "仅可编辑顶层 select，可多选，不支持 allow_other。使用远程搜索下拉，options 可省略或用于预填回显。需先升级回调处理器。远程 ID 和依赖值的数值绝对值不得超过 9007199254740991，长整数 ID 请始终传字符串。" },
-          "depends_on": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "仅远程字段，引用同卡单选（无其他）、text、number、date 或 datetime 字段键。不可循环依赖。" },
+          "remote": { "type": "boolean", "default": false, "description": "适用于可编辑的顶层 select 或可编辑表格的可编辑 select 列，可多选，不支持 allow_other。使用远程搜索下拉，options 可省略或用于预填回显。需先升级回调处理器。远程 ID 和依赖值的数值绝对值不得超过 9007199254740991，长整数 ID 请始终传字符串。" },
+          "depends_on": { "type": "array", "uniqueItems": true, "items": { "type": "string" }, "description": "仅远程字段，引用同卡单选（无其他）、text、number、date 或 datetime 字段键。表格列引用 row.列键 或 form.顶层字段键，只读同行依赖要求 rows_editable=false。不可循环依赖。" },
           "allow_other": { "type": "boolean", "default": false, "description": "select 是否支持其他及内容输入；自定义内容必须是非空、非纯空白字符串" },
           "options": {
             "type": "array",
@@ -252,7 +252,7 @@
             "description": "仅 type=table：列定义。每列结构同本 schema 但 type 限 text/number/select/date（不允许嵌套 table），列 editable 缺省 false（格子只读），列不支持 value/old_value",
             "items": { "$ref": "#/components/schemas/ApprovalField" }
           },
-          "rows_editable": { "type": "boolean", "default": true, "description": "仅 type=table：false 钉住行，只允许改格子、不允许加/删行（emoo 浅校验不强制行数不变，权威校验在 agent 侧）" }
+          "rows_editable": { "type": "boolean", "default": true, "description": "仅 type=table：false 钉住行，只允许改格子、不允许加/删行，批准时核对行数" }
         }
       },
       "ApprovalAction": {
@@ -319,11 +319,12 @@
       "ApprovalOptionsCallback": {
         "type": "object",
         "required": ["type", "approval_id", "field_key", "operator", "dependencies"],
-        "description": "同步只读查询，沿用审批凭证。通过 approval_id 和 field_key 定位查询逻辑，按 operator.open_id 校验业务权限。搜索用 keyword、page、page_size，精确回显和批准前复核仅传 values。3 秒内返回 HTTP 200 JSON {code:'OK',options:[{value,label,color?}],has_more:false}。不落决策，不执行写操作。",
+        "description": "同步只读查询，沿用审批凭证。通过 approval_id、field_key 和表格查询的 column_key 定位查询逻辑，按 operator.open_id 校验业务权限。搜索用 keyword、page、page_size，精确回显和批准前复核仅传 values。3 秒内返回 HTTP 200 JSON {code:'OK',options:[{value,label,color?}],has_more:false}。不落决策，不执行写操作。",
         "properties": {
           "type": { "type": "string", "enum": ["approval_options"] },
           "approval_id": { "type": "string" },
-          "field_key": { "type": "string" },
+          "field_key": { "type": "string", "description": "顶层选择字段键或表格字段键" },
+          "column_key": { "type": "string", "minLength": 1, "description": "仅查询表格时提供，对应远程选择列。dependencies 的键保留 row. 或 form. 前缀。" },
           "operator": { "type": "object", "required": ["open_id"], "properties": { "open_id": { "type": "string" } } },
           "dependencies": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/ApprovalOptionValue" } },
           "keyword": { "type": "string", "maxLength": 200 },

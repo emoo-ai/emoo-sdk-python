@@ -827,6 +827,7 @@ async def test_history_paginated_groups() -> None:
         assert assistant_msg.approval.status == "pending"
         assert assistant_msg.approval.executor_type == "webhook"
         assert assistant_msg.approval.selected_options is None
+        assert assistant_msg.approval.selected_table_options is None
         assert user_msg.approval is None
     await client.close()
 
@@ -1196,6 +1197,13 @@ async def test_tool_calls_generate_file_dict_result() -> None:
         {"keyword": "焊", "dependencies": {"drawing_no": "A12001"}, "page": 2, "page_size": 10},
         id="dependent-search",
     ),
+    pytest.param(
+        {"column_key": "process", "dependencies": {"row.drawing": 0, "form.workshop": "A"},
+         "keyword": "焊", "page": 1, "page_size": 50}, id="table-search",
+    ),
+    pytest.param(
+        {"column_key": "drawing", "values": [0, "001"]}, id="table-resolve",
+    ),
     pytest.param({
         "values": [0, "001", "1888888888888888889", -1.25, 2**53 - 1],
         "dependencies": {"drawing_no": 0, "site": -(2**53 - 1), "project": "1888888888888888888"},
@@ -1215,8 +1223,9 @@ async def test_query_approval_options(args) -> None:
         route = router.post("/open-api/v1/chat/approvals/appr_1/options").respond(
             json=_envelope({"options": options, "has_more": has_more})
         )
-        page = await client.chats.query_approval_options("appr_1", field_key="process_id", **args)
-        assert _body_of(route) == {"field_key": "process_id", **body}
+        key = "items" if "column_key" in args else "process_id"
+        page = await client.chats.query_approval_options("appr_1", field_key=key, **args)
+        assert _body_of(route) == {"field_key": key, **body}
         assert route.calls.last.request.headers["Emoo-User-Id"] == DEFAULT_USER_ID
         assert isinstance(page, ApprovalOptionsPage)
         assert page.has_more is has_more
@@ -1275,6 +1284,7 @@ async def test_decide_approval_with_field_values() -> None:
                         "expires_at": "2026-01-02T00:00:00Z",
                         "field_values": values,
                         "selected_options": {"process_id": [selected]},
+                        "selected_table_options": {"items": [{}, {"process": [selected]}]},
                         "execution": {"rows_written": 3},
                     }
                 ),
@@ -1292,6 +1302,7 @@ async def test_decide_approval_with_field_values() -> None:
         }
         assert state.field_values == values
         assert state.selected_options == {"process_id": [ApprovalOption(**selected)]}
+        assert state.selected_table_options == {"items": [{}, {"process": [ApprovalOption(**selected)]}]}
         assert state.status == "approved"
         assert state.execution_status == "succeeded"
         assert state.execution == {"rows_written": 3}
