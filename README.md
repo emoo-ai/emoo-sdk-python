@@ -2,23 +2,24 @@
 
 用 Python 接入 EMOO 企业搜索、知识库、Base、待办、对话和单点登录。
 
-## 在 WorkBuddy 里试一次 EMOO 搜索
+## 在 WorkBuddy 或千问办公试一次 EMOO 搜索
 
-试用无需公司账号或密钥。WorkBuddy 会用 Python 3.11 或以上版本准备项目环境。首次安装依赖可能需要联网，搜索演示使用本地虚构资料。
+在技能市场搜 **EMOO**，用虚构的员工手册试查出差规定和年假。演示无需企业账号或密钥。首次运行可能需要下载 Python 依赖。
 
-1. 在 WorkBuddy 的 **专家·技能·连接器 → 技能** 中搜索 **EMOO**，选择 **EMOO AI 开发助手**（0.1.7 显示为 **EMOO 开发助手**，标识为 `emoo-sdk`）。已安装可跳过，看到市场卡片时点安装。找不到时，下载 [最新正式版技能 ZIP](https://github.com/emoo-ai/emoo-sdk-python/releases/latest/download/emoo-sdk-skill.zip)，在 **添加技能 → 上传技能** 中选择原 ZIP。
-2. 在 **已安装** 中打开对应技能，点击 **去试试**。在输入框下方点 **选择分组 → 选择本地文件夹**，选一个空文件夹。
-3. 输入框已有试用示例时，直接点 **发送**。如果没有预填内容，或者想换个问题，保留技能标签，输入自己的需求。
+- **WorkBuddy 桌面端**　打开「专家·技能·连接器 → 技能」，安装 **EMOOAI** 发布的 **EMOO 开发助手**。点「去试试」，在「选择分组 → 选择本地文件夹」中选一个空文件夹。请准备 Python 3.11 或更高版本。
+- **千问办公网页版**　在「技能·扩展 → 技能 → 市场」搜索，或直接打开 [EMOO AI 开发助手](https://qwenwork.cn/app/market/skills?resource_id=b8452deb-a7be-4b71-9bce-bd4bbf8a7b49)。点「安装」，再点「使用」。
 
-> 我想给自己的小工具加个 EMOO 搜索。帮我用假资料试着查一下出差规定，再看看没搜到和没权限有什么区别。
+在新任务里确认已选中技能，发送下面这句话。WorkBuddy 也可以直接发送预填示例。
 
-从技能 0.1.7 开始，示例会展示模拟的出差规定和不同情况的提示。接着说「换成查年假」就能再试一次。如果只生成了一个静态网页，请检查是否启用了 `emoo-sdk`，再从技能详情点「去试试」。在已启用的情况下，也可以在新任务中直接描述需求。
+> 我想给自己的小工具加个 EMOO 搜索，先用假资料查一下出差规定。不要连接公司系统。
 
-**无法从 GitHub 下载时**　先在项目虚拟环境中[安装 Python SDK](#python-quickstart)，再运行 `python -m emoo skill workbuddy`。将当前目录生成的 `emoo-sdk.zip` 上传到 WorkBuddy，按第 2 步继续。技能版本与所装 SDK 一致。
+看到虚构的《出差规定》后，再问「换成年假呢？」。这次应该能看到《年假申请指南》。接入真实数据时先确认用谁的权限，凭证由可信后端保管。请勿在对话中粘贴密钥或上传公司资料。
+
+### WorkBuddy 备用安装方式
+
+[下载最新正式版技能 ZIP](https://github.com/emoo-ai/emoo-sdk-python/releases/latest/download/emoo-sdk-skill.zip)，在「专家·技能·连接器 → 技能 → 添加技能 → 上传技能」中选择原 ZIP。下载受限时，先在项目虚拟环境中[安装 Python SDK](#python-quickstart)，再运行 `python -m emoo skill workbuddy`，上传当前目录生成的 `emoo-sdk.zip`。在「已安装」中打开 **EMOO AI 开发助手**，按上面的步骤试用。本地包版本跟随 SDK，市场版本单独更新。
 
 **升级本地 ZIP**　如果 WorkBuddy 提示重名，先确认原技能来源，备份自己的改动。仅在确认旧版可以移除后，从 **已安装 → 旧版技能 → … → 卸载** 移除旧版，再导入新 ZIP 并新建任务。升级 Python 包不会替换 WorkBuddy 中的技能。
-
-真实接入时由可信后端保管凭证。不要把密钥发到对话里或写进示例代码。
 
 <a id="developer-plugins"></a>
 ## 在 Codex 或 Claude Code 里试用
