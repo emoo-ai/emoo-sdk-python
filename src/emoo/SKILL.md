@@ -120,6 +120,29 @@ layout = {"sections": [
 - 表格列用 `weight` 设置相对宽度。表格字段可设 `row_layout={"mobile":[["name"],["qty","unit"]],"summary":["name","qty"]}`。用 `aggregates=[{"column":"qty","op":"sum"}]` 合计数字或用 `count` 统计非空项。执行前按业务终值自行计算。
 - 可增删表格的 `min_rows` 统计非空行，`max_rows` 限制总行数，`allow_duplicate=True` 可复制可编辑值，排除文件。固定表用 `rows_editable=False`。隐藏和折叠不同，折叠仍校验。
 
+## 审批条件、拒绝原因和业务检查
+
+单个条件控制显隐时继续用字段 `when`。多条件才用卡片的 `rules`。例如，已有可编辑字段 `qty`、`note`、`start`、`end`、`reason` 时，可以把下面两个参数传给 `ApprovalCard`。
+
+```python
+rules = [
+    {"effect": "required", "target": "note",
+     "when": {"all": [{"field": "qty", "op": "gt", "value": 10}]}},
+    {"effect": "compare", "target": "end", "op": "gte",
+     "other": "start", "message": "结束日期不能早于开始日期"},
+]
+actions = [
+    {"key": "submit", "label": "提交", "decision": "approve",
+     "style": "primary", "confirm": "确认提交这张单据？"},
+    {"key": "return", "label": "退回", "decision": "reject",
+     "style": "danger", "reason_field": "reason"},
+]
+```
+
+- 条件可用 `all` 或 `any`，不嵌套。`show` 控制显隐，`required` 增加必填，`readonly` 锁定原值。跨字段比较限同类数字、日期、日期时间。拒绝原因用始终可编辑、非必填的文本字段，拒绝时从 `field_values["reason"]` 读取。
+- 库存、额度等必须实时查业务系统时，先在已认证的 `approval_flow` 注册异步 `validate=validate`，再向 `rules` 添加 `{"effect": "remote"}`。在 `validate(ctx)` 里按 `ctx.open_id`、`ctx.perms` 核对 `ctx.field_values`。3 秒内返回 `{"code":"OK"}` 或 `{"code":"INVALID","message":"库存不足","field_key":"qty"}`。表格用表键并加 `"row_index":0,"column_key":"qty"` 定位第一行。
+- 自建回调按 `type="approval_validate"` 分派。验证可重复调用，只读且失败后卡仍待审批。实际执行前再次复核权限与库存。旧卡无需注册此处理器。查看 `python -m emoo schema createAgent` 中的 `ApprovalRule` 和 `ApprovalValidateCallback`。
+
 ## 审批卡下拉搜索
 
 **Agent 发卡时**，静态 `select` 下拉默认搜索卡内 `options`，少量选项也要下拉时加 `display="dropdown"`。旧 Agent 继续用静态选项。先升级平台和 Agent 模板，配置 Webhook 认证，再启用远程搜索。

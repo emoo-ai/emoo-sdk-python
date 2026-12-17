@@ -3,7 +3,7 @@
   "info": {
     "title": "emoo Agent 管理 OpenAPI",
     "version": "1.4.0",
-    "description": "管理 workspace 下的第三方集成 agent（webhook / dify / coze / timus）。\n\n凭证字段只写不读：config 中的凭证字段（如 webhook 的 bearer_token、dify 的 api_key 等）写入后无法读取，所有 GET 响应都不返回 config。请创建/更新后立即在本地妥善保存。\n\nWebhook 审批卡见 ApprovalRequest。远程查询见 ApprovalOptionsCallback，决策见 ApprovalDecisionRequest、ApprovalDecisionCallback 和 ApprovalCallbackResponse。",
+    "description": "管理 workspace 下的第三方集成 agent（webhook / dify / coze / timus）。\n\n凭证字段只写不读：config 中的凭证字段（如 webhook 的 bearer_token、dify 的 api_key 等）写入后无法读取，所有 GET 响应都不返回 config。请创建/更新后立即在本地妥善保存。\n\nWebhook 审批卡见 ApprovalRequest。远程查询见 ApprovalOptionsCallback，批准前只读验证见 ApprovalValidateCallback，决策见 ApprovalDecisionRequest、ApprovalDecisionCallback 和 ApprovalCallbackResponse。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
   "servers": [
@@ -194,6 +194,8 @@
         "x-approval-request": { "$ref": "#/components/schemas/ApprovalRequest" },
         "x-approval-callbacks": [
           { "$ref": "#/components/schemas/ApprovalOptionsCallback" },
+          { "$ref": "#/components/schemas/ApprovalValidateCallback" },
+          { "$ref": "#/components/schemas/ApprovalValidateResponse" },
           { "$ref": "#/components/schemas/ApprovalDecisionCallback" },
           { "$ref": "#/components/schemas/ApprovalCallbackResponse" }
         ],
@@ -218,7 +220,7 @@
           "chat_history_enabled": { "type": "string", "enum": ["on", "off"], "default": "off", "description": "是否推送历史" },
           "chat_history_count": { "type": "integer", "minimum": 0, "default": 10, "description": "历史消息条数" },
           "file_delivery_method": { "type": "string", "enum": ["extract_in_emoo", "send_raw_url"], "default": "extract_in_emoo", "description": "附件传递方式：extract_in_emoo=emoo 解析文本 + URL（ref_docs 含 content 和 url）；send_raw_url=仅传文件 URL（payload 中 attachments 字段，agent 自行下载解析）" },
-          "approval_callback_url": { "type": "string", "format": "uri", "nullable": true, "description": "审批回调地址。决策按 ApprovalDecisionCallback 原样回调。仅发出 remote=true 字段的 Agent 另需处理 ApprovalOptionsCallback 同步只读查询。认证复用本 config 的 webhook 凭证。" }
+          "approval_callback_url": { "type": "string", "format": "uri", "nullable": true, "description": "审批回调地址。决策按 ApprovalDecisionCallback 原样回调。remote=true 的字段另需处理 ApprovalOptionsCallback，rules 中含 remote 的卡另需处理 ApprovalValidateCallback。认证复用本 config 的 webhook 凭证。" }
         }
       },
       "ApprovalLayoutRows": {
@@ -256,6 +258,50 @@
           }
         }
       },
+      "ApprovalCondition": {
+        "type": "object", "additionalProperties": false, "required": ["field", "op"],
+        "description": "单层条件。empty/not_empty 省略 value，in/not_in 传非空数组，其他传匹配字段类型的标量。",
+        "properties": {
+          "field": { "type": "string" },
+          "op": { "type": "string", "enum": ["eq", "ne", "in", "not_in", "includes", "not_includes", "empty", "not_empty", "gt", "gte", "lt", "lte"] },
+          "value": { "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/ApprovalOptionValue" } }] }
+        }
+      },
+      "ApprovalRule": {
+        "type": "object",
+        "description": "按 effect 选择一种规则。条件引用同卡顶层字段，不自引、不嵌套，不引用带 when 或受 show、readonly 控制的字段。",
+        "oneOf": [
+          {
+            "type": "object", "additionalProperties": false, "required": ["effect", "target", "when"],
+            "properties": {
+              "effect": { "type": "string", "enum": ["show", "required", "readonly"], "description": "show 叠加原显隐条件，required 补充必填。readonly 用于可编辑文本、数字、日期时间、日期或普通静态选择，生效时恢复原值。" },
+              "target": { "type": "string" },
+              "when": {
+                "type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
+                "properties": {
+                  "all": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/components/schemas/ApprovalCondition" } },
+                  "any": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/components/schemas/ApprovalCondition" } }
+                }
+              }
+            }
+          },
+          {
+            "type": "object", "additionalProperties": false, "required": ["effect", "target", "op", "other", "message"],
+            "description": "target 与 other 为同类型数字、日期或日期时间字段。双方可见且有值、target 可编辑时校验。",
+            "properties": {
+              "effect": { "type": "string", "enum": ["compare"] },
+              "target": { "type": "string" },
+              "op": { "type": "string", "enum": ["gte", "gt", "lte", "lt", "eq", "ne"] },
+              "other": { "type": "string" },
+              "message": { "type": "string", "minLength": 1, "maxLength": 200 }
+            }
+          },
+          {
+            "type": "object", "additionalProperties": false, "required": ["effect"],
+            "properties": { "effect": { "type": "string", "enum": ["remote"], "description": "卡内最多一次，仅批准前调用 ApprovalValidateCallback。" } }
+          }
+        ]
+      },
       "ApprovalField": {
         "type": "object",
         "required": ["key", "type"],
@@ -265,6 +311,7 @@
           "label": { "type": "string", "description": "展示标签；缺省显示 key" },
           "type": { "type": "string", "enum": ["text", "number", "select", "date", "datetime", "file", "member", "role", "audience", "table"], "description": "date 的值为 YYYY-MM-DD。datetime 的值为 YYYY-MM-DD HH:mm，只能用于顶层字段，不能作为表格列。" },
           "editable": { "type": "boolean", "default": false },
+          "when": { "$ref": "#/components/schemas/ApprovalCondition" },
           "required": { "type": "boolean", "default": false, "description": "批准时校验可见的可编辑字段。表格必填列逐行校验，拒绝时允许留空。" },
           "value": { "nullable": true, "description": "默认值；类型须与 type 一致。select 单选为字符串/数值或 {other: 内容}；多选为这些值的数组，允许空数组，不允许重复项，最多一个自定义项。table 为行数组（行 = {列key: 格值}，缺格视为空格，≤100 行）" },
           "old_value": { "nullable": true, "description": "变更前旧值，结构同 value，仅展示，不校验当前选项集合或长度上限。table 为表级对比（与当前行不同渲染旧表，不做单元格 diff）" },
@@ -331,11 +378,14 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["key", "label", "decision"],
-        "description": "自定义动作项，只允许这三个字段；不接受 color/style/icon/danger。",
+        "description": "自定义动作。样式、二次确认与拒绝原因都可省略，决策由 decision 决定。",
         "properties": {
           "key": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$", "description": "稳定机器键，卡内唯一" },
           "label": { "type": "string", "minLength": 1, "maxLength": 32, "description": "非空单行可打印纯文本；emoo 不解析 markdown/HTML" },
-          "decision": { "type": "string", "enum": ["approve", "reject"], "description": "映射到既有批准/拒绝状态机" }
+          "decision": { "type": "string", "enum": ["approve", "reject"], "description": "映射到既有批准/拒绝状态机" },
+          "style": { "type": "string", "enum": ["primary", "default", "danger"] },
+          "confirm": { "type": "string", "minLength": 1, "maxLength": 200, "description": "点击后显示的二次确认提示" },
+          "reason_field": { "type": "string", "description": "仅 reject，引用始终可编辑且可见的非必填 text，拒绝时须在 field_values 提交非空原因。" }
         }
       },
       "ApprovalRequest": {
@@ -349,13 +399,14 @@
           "ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 604800 },
           "supersedes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
           "layout": { "$ref": "#/components/schemas/ApprovalLayout" },
+          "rules": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/components/schemas/ApprovalRule" } },
           "fields": { "type": "array", "maxItems": 100, "items": { "$ref": "#/components/schemas/ApprovalField" } },
           "actions": {
             "type": "array",
             "minItems": 2,
             "maxItems": 4,
             "items": { "$ref": "#/components/schemas/ApprovalAction" },
-            "description": "可选自定义动作。reject 独立红色描边；approve 保持数组内相对顺序，第一个为绿色实心，其余为绿色描边。"
+            "description": "可选自定义动作。省略 style 沿用默认样式，approve 保持数组内相对顺序。"
           }
         },
         "example": {
@@ -409,6 +460,32 @@
           "page_size": { "type": "integer", "minimum": 1, "maximum": 50 },
           "values": { "type": "array", "minItems": 1, "maxItems": 50, "uniqueItems": true, "items": { "$ref": "#/components/schemas/ApprovalOptionValue" } }
         }
+      },
+      "ApprovalValidateCallback": {
+        "type": "object", "required": ["type", "approval_id", "action_key", "operator", "field_values"],
+        "description": "仅 rules 含 remote 的卡在批准前发送。已认证的同步只读查询，3 秒内返回 ApprovalValidateResponse。不执行决策，失败或超时仍可修改重试。执行时仍须复核业务权限与数据。",
+        "properties": {
+          "type": { "type": "string", "enum": ["approval_validate"] },
+          "approval_id": { "type": "string" },
+          "action_key": { "type": "string" },
+          "operator": { "type": "object", "required": ["open_id"], "properties": { "open_id": { "type": "string" } } },
+          "field_values": { "type": "object", "additionalProperties": true, "description": "审批表单终值，成员标识沿用决策格式，附件仅传 file_key" }
+        }
+      },
+      "ApprovalValidateResponse": {
+        "type": "object", "required": ["code"],
+        "oneOf": [
+          { "properties": { "code": { "enum": ["OK"] } } },
+          { "required": ["message"], "properties": { "code": { "enum": ["INVALID"] } } }
+        ],
+        "properties": {
+          "code": { "type": "string", "enum": ["OK", "INVALID"] },
+          "message": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "field_key": { "type": "string", "description": "可选错误字段。定位表格单元格时同时提供 row_index 和 column_key。" },
+          "row_index": { "type": "integer", "minimum": 0 },
+          "column_key": { "type": "string" }
+        },
+        "example": { "code": "INVALID", "message": "数量超过可用库存", "field_key": "items", "row_index": 0, "column_key": "qty" }
       },
       "ApprovalDecisionCallback": {
         "type": "object",
