@@ -702,6 +702,7 @@ async def test_push_agent_with_approval_request(grouped) -> None:
             "group_id": "batch-1",
             "layout": {"desktop": [["customer_company", "deadline"]]},
             "rules": [{"effect": "remote"}],
+            "issues": [{"field_key": "customer_company", "level": "error", "message": "请核对公司全称"}],
             "actions": [
                 {"key": "submit", "label": "提交", "decision": "approve", "confirm": "确认提交？"},
                 {"key": "cancel", "label": "取消", "decision": "reject"},

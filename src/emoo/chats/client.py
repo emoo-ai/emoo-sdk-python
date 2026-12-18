@@ -416,9 +416,10 @@ class ChatsAPI:
     async def add_agent_message(self, chat_id: int, **fields: Any) -> dict:
         """应用主动向已有智能体会话追加消息。
 
-        卡片原样透传 `layout`、`rules` 和 `group_id`。同一会话中同一 Agent
+        卡片原样透传 `layout`、`rules`、`group_id` 和 `issues`。同一会话中同一 Agent
         连续发送的同组卡仅合并展示，须使用不同的 `approval_id`。启用远程校验
-        前须先在已认证回调中处理 `approval_validate`。
+        前须先在已认证回调中处理 `approval_validate`。`issues` 声明的字段问题
+        只提示、不拦截确认，需要拦住批准仍用 `remote` 校验。
         `approval_request` 中的 `datetime` 仅限顶层字段，值用
         `YYYY-MM-DD HH:mm`，不能作为表格列。旧版 EMOO 可能只支持
         `date`（`YYYY-MM-DD`）。

@@ -273,9 +273,10 @@ class MessagesAPI:
         `approval_request`（工作项 swagger v2.6.0）— 审批卡事件体，字段与
         回合内 approval_request 协议完全一致（approval_id / title / summary /
         ttl_seconds / fields / actions / supersedes / callback_member_id_format）。
-        卡片原样透传 `layout`、`rules` 和 `group_id`。同一会话中同一 Agent
+        卡片原样透传 `layout`、`rules`、`group_id` 和 `issues`。同一会话中同一 Agent
         连续发送的同组卡仅合并展示，须使用不同的 `approval_id`。启用远程校验
-        前须先在已认证回调中处理 `approval_validate`。
+        前须先在已认证回调中处理 `approval_validate`。`issues` 声明的字段问题
+        只提示、不拦截确认，需要拦住批准仍用 `remote` 校验。
         `datetime` 仅用于顶层审批字段，值为 `YYYY-MM-DD HH:MM`，不能作为表格列。
         卡落在收件人与该 agent 的会话里，待办指向该会话；content 可省
         （emoo 用卡 summary 当待办摘要），带了就作为待办摘要。约束：
