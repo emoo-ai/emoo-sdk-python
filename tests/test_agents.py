@@ -93,7 +93,10 @@ def test_webhook_schema_includes_approval_callbacks(operation):
     assert set(schemas["ApprovalAction"]["required"]) == {"key", "label", "decision"}
     assert {"confirm", "style", "reason_field"} <= schemas["ApprovalAction"]["properties"].keys()
     assert schemas["ApprovalValidateCallback"]["properties"]["type"]["enum"] == ["approval_validate"]
-    assert {"field_key", "row_index", "column_key"} <= schemas["ApprovalValidateResponse"]["properties"].keys()
+    response = schemas["ApprovalValidateResponse"]
+    assert {"field_key", "row_index", "column_key"} <= response["properties"].keys()
+    assert response["additionalProperties"] is False
+    assert "HTTP 200" in schemas["ApprovalValidateCallback"]["description"]
     assert schemas["ApprovalOptionsCallback"]["properties"]["type"]["enum"] == ["approval_options"]
     field_type = schemas["ApprovalField"]["properties"]["type"]
     assert {"date", "datetime"} <= set(field_type["enum"])

@@ -103,7 +103,7 @@ layout = {"sections": [
 
 ## 审批条件、拒绝原因和业务检查
 
-单个条件控制显隐时继续用字段 `when`。多条件才用卡片的 `rules`。例如，已有可编辑字段 `qty`、`note`、`start`、`end`、`reason` 时，可以把下面两个参数传给 `ApprovalCard`。
+单条件显隐继续用字段 `when`。需要组合条件、动态必填或只读、跨字段比较、提交前校验时用卡片的 `rules`。例如，已有可编辑字段 `qty`、`note`、`start`、`end`、`reason` 时，可以把下面两个参数传给 `ApprovalCard`。
 
 ```python
 rules = [
@@ -121,8 +121,8 @@ actions = [
 ```
 
 - 条件可用 `all` 或 `any`，不嵌套。`show` 控制显隐，`required` 增加必填，`readonly` 锁定原值。跨字段比较限同类数字、日期、日期时间。拒绝原因用始终可编辑、非必填的文本字段，拒绝时从 `field_values["reason"]` 读取。
-- 库存、额度等必须实时查业务系统时，先在已认证的 `approval_flow` 注册异步 `validate=validate`，再向 `rules` 添加 `{"effect": "remote"}`。在 `validate(ctx)` 里按 `ctx.open_id`、`ctx.perms` 核对 `ctx.field_values`。3 秒内返回 `{"code":"OK"}` 或 `{"code":"INVALID","message":"库存不足","field_key":"qty"}`。表格用表键并加 `"row_index":0,"column_key":"qty"` 定位第一行。
-- 自建回调按 `type="approval_validate"` 分派。验证可重复调用，只读且失败后卡仍待审批。实际执行前再次复核权限与库存。旧卡无需注册此处理器。查看 `python -m emoo schema createAgent` 中的 `ApprovalRule` 和 `ApprovalValidateCallback`。
+- 库存、额度等必须实时查业务系统时，先在已认证的 `approval_flow` 注册异步 `validate=validate`，再向 `rules` 添加 `{"effect": "remote"}`。在 `validate(ctx)` 里按 `ctx.open_id`、`ctx.perms` 核对 `ctx.field_values`。3 秒内返回 `{"code":"OK"}`（成功时只传 `code`）或 `{"code":"INVALID","message":"库存不足","field_key":"qty"}`。定位表格单元格须同时给出 `"field_key":"items","row_index":0,"column_key":"qty"`，行号从 0 开始。
+- 自建回调按 `type="approval_validate"` 分派，校验结果用 HTTP 200 返回。验证可重复调用，只读且失败后卡仍待审批。实际执行前再次复核权限与库存。旧卡无需注册此处理器。查看 `python -m emoo schema createAgent` 中的 `ApprovalRule` 和 `ApprovalValidateCallback`。
 
 ## 审批卡下拉搜索
 
