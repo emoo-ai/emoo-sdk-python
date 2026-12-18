@@ -239,6 +239,10 @@
       "ApprovalLayout": {
         "type": "object", "additionalProperties": false, "minProperties": 1,
         "description": "直接配置 desktop、mobile，或只配置 sections。省略的一端自动排版，遗漏字段自动追加。分区的 fields 与两端引用共同确定成员，不可跨区重复。",
+        "oneOf": [
+          { "required": ["sections"], "maxProperties": 1 },
+          { "not": { "required": ["sections"] } }
+        ],
         "properties": {
           "desktop": { "$ref": "#/components/schemas/ApprovalLayoutRows" },
           "mobile": { "$ref": "#/components/schemas/ApprovalLayoutRows" },
@@ -247,6 +251,7 @@
             "items": {
               "type": "object", "required": ["title"], "additionalProperties": false,
               "description": "至少设置 fields、desktop、mobile 之一。collapsed 为 true 时必须允许折叠。",
+              "anyOf": [{ "required": ["fields"] }, { "required": ["desktop"] }, { "required": ["mobile"] }],
               "properties": {
                 "title": { "type": "string", "minLength": 1 }, "description": { "type": "string" },
                 "collapsible": { "type": "boolean" }, "collapsed": { "type": "boolean" },
@@ -264,7 +269,10 @@
         "properties": {
           "field": { "type": "string" },
           "op": { "type": "string", "enum": ["eq", "ne", "in", "not_in", "includes", "not_includes", "empty", "not_empty", "gt", "gte", "lt", "lte"] },
-          "value": { "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "array", "minItems": 1, "items": { "$ref": "#/components/schemas/ApprovalOptionValue" } }] }
+          "value": { "oneOf": [
+            { "type": "string" }, { "type": "number" },
+            { "type": "array", "minItems": 1, "items": { "oneOf": [{ "type": "string" }, { "type": "number" }] } }
+          ], "description": "文本条件允许空串。仅远程选项的值受 ApprovalOptionValue 限制。" }
         }
       },
       "ApprovalRule": {
@@ -464,7 +472,7 @@
       },
       "ApprovalValidateCallback": {
         "type": "object", "required": ["type", "approval_id", "action_key", "operator", "field_values"],
-        "description": "仅 rules 含 remote 的卡在批准前发送。已认证的同步只读查询，3 秒内返回 ApprovalValidateResponse。不执行决策，失败或超时仍可修改重试。执行时仍须复核业务权限与数据。",
+        "description": "仅 rules 含 remote 的卡在批准前发送。已认证的同步只读查询，3 秒内以 HTTP 200 返回 ApprovalValidateResponse。不执行决策，失败或超时仍可修改重试。执行时仍须复核业务权限与数据。",
         "properties": {
           "type": { "type": "string", "enum": ["approval_validate"] },
           "approval_id": { "type": "string" },
@@ -474,14 +482,19 @@
         }
       },
       "ApprovalValidateResponse": {
-        "type": "object", "required": ["code"],
+        "type": "object", "required": ["code"], "additionalProperties": false,
+        "description": "通过时只返回 code=OK。校验失败时必须返回提示，可定位到字段或具体单元格。",
         "oneOf": [
-          { "properties": { "code": { "enum": ["OK"] } } },
+          { "properties": { "code": { "enum": ["OK"] } }, "maxProperties": 1 },
           { "required": ["message"], "properties": { "code": { "enum": ["INVALID"] } } }
+        ],
+        "anyOf": [
+          { "required": ["field_key", "row_index", "column_key"] },
+          { "not": { "anyOf": [{ "required": ["row_index"] }, { "required": ["column_key"] }] } }
         ],
         "properties": {
           "code": { "type": "string", "enum": ["OK", "INVALID"] },
-          "message": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "message": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "\\S" },
           "field_key": { "type": "string", "description": "可选错误字段。定位表格单元格时同时提供 row_index 和 column_key。" },
           "row_index": { "type": "integer", "minimum": 0 },
           "column_key": { "type": "string" }
