@@ -1,6 +1,6 @@
 {
   "name": "emoo-sdk",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "Integrate EMOO search, workspace members and roles in Python. Try search with fictional documents before connecting your app.",
   "author": {
     "name": "EMOO"
