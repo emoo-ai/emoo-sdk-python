@@ -16,6 +16,9 @@ swagger v1.3.0 新增（首页外皮定制）：
 - `query_approval_options` / `decide_approval` / `revise_approval`：审批卡选项查询、决策、修订
 - `download_generated_file`：生成文件下载（二进制流，文件随会话长期保留）
 
+swagger v2.4.0 新增：`send_message` / `stream_message` 的 `web_search`——
+按轮次指定要不要联网（True 允许 / False 禁止 / 不传沿用现状由模型判断）。
+
 服务身份主动推送使用 call("addAgentMessage", body=...)。
 
 stream_message 走 `Emoo._request_stream`（绕过 _handle_response，body 不预读），
@@ -434,15 +437,18 @@ class ChatsAPI:
         chat_id: int | None = None,
         file_list: list[str] | None = None,
         ws_agent_key: str | None = None,
+        web_search: bool | None = None,
     ) -> ChatMessageResult:
         """POST /chat/messages (stream=false) — 一次性返回 AI 完整回答。
 
         `query` 必填非空；`chat_id` 不传则后端创建新对话；
         `file_list` 最多 10 个 file_key（由后端校验）。
+        `web_search` 决定本轮联网（见 `_build_message_body`），不传沿用现状。
 
         错误码：4044 chat_message_query_required；4084；4092
         invalid_open_api_ws_agent_key（ws_agent_key 不存在或不属于当前
-        OAuth Client 工作区）。
+        OAuth Client 工作区）；4015 invalid_params（data.reason=
+        web_search_not_enabled / web_search_unsupported_by_agent）。
         """
         _require_nonempty_query(query)
         body = _build_message_body(
@@ -450,6 +456,7 @@ class ChatsAPI:
             chat_id=chat_id,
             file_list=file_list,
             ws_agent_key=ws_agent_key,
+            web_search=web_search,
             stream=False,
         )
         raw = await self._request("POST", _CHAT_MESSAGES_PATH, json=body)
@@ -462,6 +469,7 @@ class ChatsAPI:
         chat_id: int | None = None,
         file_list: list[str] | None = None,
         ws_agent_key: str | None = None,
+        web_search: bool | None = None,
     ) -> AsyncIterator[ChatStreamEvent]:
         """POST /chat/messages (stream=true) — SSE 流式返回。
 
@@ -476,8 +484,8 @@ class ChatsAPI:
         显式事件的 data 原样透传；单键 JSON 取值，字符串原样返回，其他值
         序列化为 JSON 字符串，caller 按事件类型解析。多行 data 用 `\\n` 拼接。
 
-        **流开始前**若后端用 application/json 拒绝（query 空 / ws_agent_key 不存在
-        等），抛 EmooError；流开始后业务错误走 `event=error`。
+        **流开始前**若后端用 application/json 拒绝（query 空 / ws_agent_key 不存在 /
+        `web_search` 不被接受等），抛 EmooError；流开始后业务错误走 `event=error`。
 
         提前停止消费时，用 `contextlib.aclosing` 及时关闭流。
         """
@@ -487,6 +495,7 @@ class ChatsAPI:
             chat_id=chat_id,
             file_list=file_list,
             ws_agent_key=ws_agent_key,
+            web_search=web_search,
             stream=True,
         )
         resp = await self._stream_request(
@@ -549,8 +558,18 @@ def _build_message_body(
     chat_id: int | None,
     file_list: list[str] | None,
     ws_agent_key: str | None,
+    web_search: bool | None,
     stream: bool,
 ) -> dict[str, Any]:
+    """按 AddChatMessageRequest 拼 body，未指定的可选字段不发送。
+
+    `web_search`（契约 v2.4.0）是三态，所以不传和 False 必须区分开：True 允许本轮
+    联网并明确告知模型可用网页资料，False 禁止，不传（None）沿用现状由模型按问题
+    判断。emoo 侧两种拒收都是 4015 invalid_params + data.reason：工作区或平台总
+    开关没开联网却传 True → web_search_not_enabled；本轮由第三方智能体（非内置
+    助手）接管 → web_search_unsupported_by_agent，因为那一轮联网与否不由 emoo 决定。
+    会话里用户说过「不要联网」这类持续指令时，该指令仍然优先。
+    """
     body: dict[str, Any] = {"query": query, "stream": stream}
     if chat_id is not None:
         body["chat_id"] = chat_id
@@ -558,6 +577,8 @@ def _build_message_body(
         body["file_list"] = file_list
     if ws_agent_key is not None:
         body["ws_agent_key"] = ws_agent_key
+    if web_search is not None:
+        body["web_search"] = web_search
     return body
 
 
