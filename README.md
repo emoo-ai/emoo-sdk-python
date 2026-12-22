@@ -207,6 +207,7 @@ print(receipt["updated_count"])
 | 能力 | Python 入口 |
 | --- | --- |
 | 工作区、通讯录、应用 | workspace、ws_users、ws_groups、apps |
+| 企业应用导航 | app_navigation |
 | 搜索、聚合、文档正文 | search、search.aggregate、search.get_doc |
 | 知识库、目录、文件 | knowledge、kb_docs、kb_folders、kb_files |
 | Base | kb_tables、kb_columns、kb_table_records、kb_table_permissions |
@@ -220,6 +221,24 @@ rows = await user.call("listRecords", body={"table_name": "采购订单"})
 agent = await user.call("retrieveAgent", path={"ws_agent_key": agent_key})
 items = await user.call("listWorkItems", query={"page_size": 10})
 ```
+
+### 企业应用导航
+
+需要目标部署支持 `/open-api/v1/app-navigation`，操作者须为当前工作区已启用的管理员或拥有者。可用该成员绑定的 API Key，或由可信后端通过 `api.as_user(verified_open_id)` 指定操作者。
+
+每次 `create` 都会新建入口。首次发布后，按工作区和页面保存返回的 `id`。已有入口可直接使用企业管理中显示的 ID。
+
+```python
+nav = user.app_navigation
+item = await nav.create(title="采购台账", url="https://example.com/purchase", group_name="供应链")
+
+# 后续发布只改地址，保留管理员设置的标题、分组和可见范围
+await nav.update(item.id, url="https://example.com/purchase/v2")
+```
+
+- `update` 只发送指定的字段。传 `group_name=""` 可取消分组，传 `is_active=False` 可停用入口。
+- 设置 `visible_to_all=False` 时，至少指定一个成员（`user_open_ids`）或角色（`ws_group_ids`）。两个列表分别整体替换。改回 `visible_to_all=True` 时会清空两者。
+- 用 `list()` 查看全部入口，`get(item_id)` 查询详情，`delete(item_id)` 删除入口。`reorder(ids)` 需要按新顺序提交全部 ID，包括已停用的入口。
 
 ### 通讯录成员和角色
 
@@ -301,7 +320,7 @@ page = await user.chats.query_approval_options(
 
 ## 接口范围
 
-随包契约对应 104 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
+随包契约对应 120 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
 
 ### 在 EMOO 中联调本地智能体
 

@@ -1,0 +1,236 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "emoo 应用导航 OpenAPI",
+    "version": "1.0.0",
+    "description": "仅当前工作区已启用的管理员或拥有者可管理应用导航。企业管理页面和 OpenAPI 创建的入口均可通过 emoo 分配的数值 id 管理。\n\nTemplate 首次发布时应保存创建响应中的 data.id。后续发布用该 id 调用 PATCH，只提交需要更新的字段。未提交的入口不会自动删除。",
+    "contact": { "name": "emoo", "url": "https://open.emooai.com" }
+  },
+  "servers": [
+    { "url": "http://localhost:8000/open-api/v1", "description": "本地开发" },
+    { "url": "https://app.emooai.com/open-api/v1", "description": "SaaS 生产" }
+  ],
+  "security": [{ "BearerAuth": [] }],
+  "tags": [{ "name": "应用导航", "description": "管理工作区应用入口、可见范围及顺序" }],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": { "type": "http", "scheme": "bearer", "description": "Access Token 或绑定用户的 API Key（emoo_ 开头）" }
+    },
+    "parameters": {
+      "EmooUserId": {
+        "name": "Emoo-User-Id", "in": "header", "required": false,
+        "schema": { "type": "string" },
+        "description": "OAuth 必须传入当前工作区成员的 open_id。API Key 使用绑定的用户身份。两种方式均要求该成员为已启用的管理员或拥有者。"
+      },
+      "NavigationId": {
+        "name": "item_id", "in": "path", "required": true,
+        "schema": { "type": "integer", "minimum": 1 },
+        "description": "emoo 分配的应用导航 id"
+      }
+    },
+    "schemas": {
+      "AppNavigationFields": {
+        "type": "object",
+        "minProperties": 1,
+        "description": "仅接受以下配置字段，默认值仅用于创建。更新时未提交的字段保留原值，切换为全员可见时自动清空未提交的成员和角色列表。",
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 100, "description": "导航标题" },
+          "url": { "type": "string", "format": "uri", "maxLength": 2048, "description": "HTTP 或 HTTPS 页面地址" },
+          "group_name": { "type": "string", "maxLength": 50, "default": "", "description": "分组名相同的入口归为一组，空字符串表示不分组" },
+          "icon": { "type": "string", "minLength": 1, "maxLength": 50, "default": "app-window", "description": "内置图标名称" },
+          "open_mode": { "type": "string", "enum": ["main", "side", "new_window"], "default": "main", "description": "分别在主体区域、对话右侧、新窗口打开" },
+          "is_active": { "type": "boolean", "default": true, "description": "停用后不在成员的导航栏显示" },
+          "visible_to_all": { "type": "boolean", "default": true, "description": "全员可见时不能提交非空成员或角色列表。设为 false 时至少指定一个成员或角色，命中任一条件即可见。" },
+          "user_open_ids": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 100 }, "default": [], "description": "当前工作区成员的 open_id 列表" },
+          "ws_group_ids": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "default": [], "description": "当前工作区的角色 id 列表" }
+        }
+      },
+      "CreateAppNavigationRequest": {
+        "type": "object",
+        "allOf": [{ "$ref": "#/components/schemas/AppNavigationFields" }],
+        "required": ["title", "url"]
+      },
+      "AppNavigation": {
+        "type": "object",
+        "allOf": [{ "$ref": "#/components/schemas/AppNavigationFields" }],
+        "required": ["id", "title", "url", "group_name", "icon", "open_mode", "is_active", "visible_to_all", "user_open_ids", "ws_group_ids"],
+        "properties": { "id": { "type": "integer", "minimum": 1, "description": "emoo 分配的应用导航 id" } }
+      },
+      "UpdateAppNavigationOrderRequest": {
+        "type": "object",
+        "required": ["ids"],
+        "properties": {
+          "ids": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "uniqueItems": true, "description": "按新顺序提交全部入口 id，包括已停用的入口。无入口时传空数组。" }
+        }
+      },
+      "AppNavigationResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/AppNavigation" }
+        }
+      },
+      "AppNavigationListResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "type": "array", "items": { "$ref": "#/components/schemas/AppNavigation" } }
+        }
+      },
+      "DeleteAppNavigationResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string", "example": "success" },
+          "data": { "type": "object", "properties": { "id": { "type": "integer", "example": 12 } } }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer" },
+          "message": { "type": "string" },
+          "data": { "type": "object", "nullable": true }
+        }
+      }
+    },
+    "responses": {
+      "ValidationError": {
+        "description": "字段校验失败（400 validation_error）",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+      },
+      "Unauthorized": {
+        "description": "凭证无效，或无法确定调用成员身份（4084 invalid_open_api_user_id）",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+      },
+      "Forbidden": {
+        "description": "调用成员未启用或无管理权限（403 forbidden）",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+      }
+    }
+  },
+  "paths": {
+    "/app-navigation": {
+      "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
+      "get": {
+        "tags": ["应用导航"],
+        "summary": "列出全部应用导航",
+        "operationId": "listAppNavigations",
+        "responses": {
+          "200": {
+            "description": "按配置顺序返回全部入口，包括已停用或限制可见范围的入口。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppNavigationListResponse" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "post": {
+        "tags": ["应用导航"],
+        "summary": "创建应用导航",
+        "description": "每次调用都会新建入口，即使标题和地址相同。Template 首次创建后应保存返回的 data.id，后续按 id 更新。",
+        "operationId": "createAppNavigation",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateAppNavigationRequest" },
+              "example": { "title": "采购台账", "url": "https://example.com/purchase", "group_name": "供应链" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "创建成功时 code 为 200。未知字段或无效可见范围返回 4015，成员 open_id 无效返回 4210，详见 data.invalid_open_ids。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppNavigationResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/ValidationError" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/app-navigation/{item_id}": {
+      "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }, { "$ref": "#/components/parameters/NavigationId" }],
+      "get": {
+        "tags": ["应用导航"],
+        "summary": "查询应用导航详情",
+        "operationId": "getAppNavigation",
+        "responses": {
+          "200": {
+            "description": "返回完整配置。当前工作区无此入口时返回 4012。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppNavigationResponse" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "patch": {
+        "tags": ["应用导航"],
+        "summary": "部分更新应用导航",
+        "description": "至少提交一个配置字段，只更新提交的字段。成员和角色列表分别整体替换。传 visible_to_all=true 会清空原有可见范围，此时不可同时指定成员或角色。",
+        "operationId": "updateAppNavigation",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AppNavigationFields" },
+              "example": { "url": "https://example.com/purchase/v2" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回更新后的完整配置。入口不存在返回 4012，空对象、未知字段或无效可见范围返回 4015，成员 open_id 无效返回 4210，详见 data.invalid_open_ids。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppNavigationResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/ValidationError" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "delete": {
+        "tags": ["应用导航"],
+        "summary": "删除应用导航",
+        "operationId": "deleteAppNavigation",
+        "responses": {
+          "200": {
+            "description": "返回已删除的入口 id。当前工作区无此入口时返回 4012。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeleteAppNavigationResponse" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/app-navigation/order": {
+      "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
+      "put": {
+        "tags": ["应用导航"],
+        "summary": "全量排序应用导航",
+        "description": "分组按首次出现的位置排列，组内入口按提交顺序排列，未分组入口独立排序。",
+        "operationId": "updateAppNavigationOrder",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/UpdateAppNavigationOrderRequest" },
+              "example": { "ids": [12, 10, 11] }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回排序后的全部配置。id 缺失、重复或不属于当前工作区时返回 4015。",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppNavigationListResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/ValidationError" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    }
+  }
+}

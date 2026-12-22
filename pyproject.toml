@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "emoo-sdk"
-version = "0.1.15"
+version = "0.1.16"
 description = "EMOO Open API 与可选单点登录的异步 Python 客户端"
 readme = "README.md"
 requires-python = ">=3.11"

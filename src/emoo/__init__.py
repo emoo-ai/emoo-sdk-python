@@ -7,6 +7,7 @@ from typing import Any, Self
 from ._base import EmooError
 from ._http import Session
 from .agents import AgentsAPI
+from .app_navigation import AppNavigationAPI
 from .apps import AppsAPI
 from .catalog import describe, endpoint, operations
 from .chats import ChatsAPI
@@ -56,6 +57,7 @@ class OpenAPI:
         self.messages = MessagesAPI(self._request)
         self.work_items = WorkItemsAPI(self._request)
         self.apps = AppsAPI(self._request)
+        self.app_navigation = AppNavigationAPI(self._request)
         self.agents = AgentsAPI(self._request)
         self.shortcuts = ShortcutsAPI(self._request)
         self.chats = ChatsAPI(self._request, self._request_stream)
