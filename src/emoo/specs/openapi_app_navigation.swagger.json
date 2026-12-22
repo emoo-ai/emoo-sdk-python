@@ -38,6 +38,12 @@
           "url": { "type": "string", "format": "uri", "maxLength": 2048, "description": "HTTP 或 HTTPS 页面地址" },
           "group_name": { "type": "string", "maxLength": 50, "default": "", "description": "分组名相同的入口归为一组，空字符串表示不分组" },
           "icon": { "type": "string", "minLength": 1, "maxLength": 50, "default": "app-window", "description": "内置图标名称" },
+          "icon_color": {
+            "type": "string",
+            "enum": ["default", "slate", "mist", "indigo", "purple", "blue", "teal", "green", "amber", "orange", "coral", "rose"],
+            "default": "default",
+            "description": "每个入口独立选择 12 种预设图标颜色之一。创建时省略使用默认灰色，更新时省略保留原色，传 default 恢复默认灰色。"
+          },
           "open_mode": { "type": "string", "enum": ["main", "side", "new_window"], "default": "main", "description": "分别在主体区域、对话右侧、新窗口打开" },
           "is_active": { "type": "boolean", "default": true, "description": "停用后不在成员的导航栏显示" },
           "visible_to_all": { "type": "boolean", "default": true, "description": "全员可见时不能提交非空成员或角色列表。设为 false 时至少指定一个成员或角色，命中任一条件即可见。" },
@@ -53,7 +59,7 @@
       "AppNavigation": {
         "type": "object",
         "allOf": [{ "$ref": "#/components/schemas/AppNavigationFields" }],
-        "required": ["id", "title", "url", "group_name", "icon", "open_mode", "is_active", "visible_to_all", "user_open_ids", "ws_group_ids"],
+        "required": ["id", "title", "url", "group_name", "icon", "icon_color", "open_mode", "is_active", "visible_to_all", "user_open_ids", "ws_group_ids"],
         "properties": { "id": { "type": "integer", "minimum": 1, "description": "emoo 分配的应用导航 id" } }
       },
       "UpdateAppNavigationOrderRequest": {
@@ -137,7 +143,7 @@
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/CreateAppNavigationRequest" },
-              "example": { "title": "采购台账", "url": "https://example.com/purchase", "group_name": "供应链" }
+              "example": { "title": "采购台账", "url": "https://example.com/purchase", "group_name": "供应链", "icon": "table", "icon_color": "indigo" }
             }
           }
         },
@@ -177,7 +183,7 @@
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/AppNavigationFields" },
-              "example": { "url": "https://example.com/purchase/v2" }
+              "example": { "url": "https://example.com/purchase/v2", "icon_color": "mist" }
             }
           }
         },

@@ -1,12 +1,12 @@
 """工作区应用导航的请求字段和返回模型。"""
 
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 import respx
 
-from emoo import Emoo, EmooError
-from emoo.app_navigation import AppNavigation
+from emoo import Emoo, EmooError, describe
+from emoo.app_navigation import AppNavigation, IconColor
 from tests.helpers import BASE_URL, DEFAULT_USER_ID, body_of, envelope, make_emoo
 
 PATH = "/open-api/v1/app-navigation"
@@ -19,6 +19,7 @@ def _item(**fields: Any) -> dict[str, Any]:
         "url": "https://example.test/purchase",
         "group_name": "",
         "icon": "app-window",
+        "icon_color": "default",
         "open_mode": "main",
         "is_active": True,
         "visible_to_all": True,
@@ -28,10 +29,30 @@ def _item(**fields: Any) -> dict[str, Any]:
     }
 
 
+def test_icon_colors_match_openapi() -> None:
+    schemas = describe("createAppNavigation")["components"]["schemas"]
+    color = schemas["AppNavigationFields"]["properties"]["icon_color"]
+    assert get_args(IconColor) == tuple(color["enum"])
+    assert color["default"] == "default"
+
+
+@pytest.mark.asyncio
+async def test_legacy_response_does_not_confirm_requested_color() -> None:
+    async with make_emoo() as api, respx.mock(base_url=BASE_URL) as router:
+        row = _item()
+        del row["icon_color"]
+        router.get(f"{PATH}/17").respond(200, json=envelope(row))
+        router.patch(f"{PATH}/17").respond(200, json=envelope(row))
+        detail = await api.app_navigation.get(17)
+        assert detail.icon_color is None
+        updated = await api.app_navigation.update(17, icon_color="default")
+        assert updated.icon_color is None
+
+
 @pytest.mark.asyncio
 async def test_list_includes_disabled_entries_in_server_order() -> None:
     async with make_emoo() as api, respx.mock(base_url=BASE_URL) as router:
-        rows = [_item(is_active=False), _item(id=8, title="库存")]
+        rows = [_item(is_active=False), _item(id=8, title="库存", icon_color="teal")]
         router.get(PATH).respond(200, json=envelope(rows))
         items = await api.app_navigation.list()
         assert all(isinstance(item, AppNavigation) for item in items)
@@ -42,7 +63,7 @@ async def test_list_includes_disabled_entries_in_server_order() -> None:
 @pytest.mark.parametrize("options", [
     pytest.param({}, id="required-only"),
     pytest.param({
-        "group_name": "供应链", "icon": "chart-bar", "open_mode": "side",
+        "group_name": "供应链", "icon": "chart-bar", "icon_color": "indigo", "open_mode": "side",
         "is_active": False, "visible_to_all": False,
         "user_open_ids": ["open_buyer"], "ws_group_ids": [9],
     }, id="restricted"),
@@ -66,6 +87,8 @@ async def test_create_then_get_by_returned_id(options: dict[str, Any]) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("changes", [
     pytest.param({"url": "https://example.test/purchase/v2"}, id="url-only"),
+    pytest.param({"icon_color": "mist"}, id="color-only"),
+    pytest.param({"icon_color": "default"}, id="reset-color"),
     pytest.param({"visible_to_all": True}, id="everyone"),
     pytest.param({
         "title": "采购", "group_name": "采购部", "icon": "chart-bar", "open_mode": "new_window",
@@ -77,7 +100,7 @@ async def test_create_then_get_by_returned_id(options: dict[str, Any]) -> None:
 ])
 async def test_update_sends_only_supplied_fields(changes: dict[str, Any]) -> None:
     async with make_emoo() as api, respx.mock(base_url=BASE_URL) as router:
-        row = _item(**changes)
+        row = _item(icon_color="amber") | changes
         route = router.patch(f"{PATH}/17").respond(200, json=envelope(row))
         updated = await api.app_navigation.update(17, **changes)
         assert body_of(route) == changes
@@ -90,6 +113,7 @@ async def test_update_sends_only_supplied_fields(changes: dict[str, Any]) -> Non
     pytest.param({}, id="empty-patch"),
     pytest.param({"title": " "}, id="blank-title"),
     pytest.param({"url": ""}, id="blank-url"),
+    pytest.param({"icon_color": "#008800"}, id="invalid-color"),
 ])
 async def test_invalid_update_fails_before_request(changes: dict[str, Any]) -> None:
     async with make_emoo() as api, respx.mock(base_url=BASE_URL) as router:
@@ -101,12 +125,16 @@ async def test_invalid_update_fails_before_request(changes: dict[str, Any]) -> N
 @pytest.mark.asyncio
 async def test_reorder_sends_all_ids_and_returns_grouped_order() -> None:
     async with make_emoo() as api, respx.mock(base_url=BASE_URL) as router:
-        rows = [_item(group_name="供应链"), _item(id=9, group_name="供应链"), _item(id=8, is_active=False)]
+        rows = [
+            _item(group_name="供应链", icon_color="orange"),
+            _item(id=9, group_name="供应链"),
+            _item(id=8, is_active=False),
+        ]
         route = router.put(f"{PATH}/order").respond(200, json=envelope(rows))
         items = await api.app_navigation.reorder([17, 8, 9])
         assert body_of(route) == {"ids": [17, 8, 9]}
         assert all(isinstance(item, AppNavigation) for item in items)
-        assert [item.id for item in items] == [17, 9, 8]
+        assert [item.model_dump() for item in items] == rows
 
 
 @pytest.mark.asyncio

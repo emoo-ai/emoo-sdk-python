@@ -230,13 +230,17 @@ items = await user.call("listWorkItems", query={"page_size": 10})
 
 ```python
 nav = user.app_navigation
-item = await nav.create(title="采购台账", url="https://example.com/purchase", group_name="供应链")
+item = await nav.create(
+    title="采购台账", url="https://example.com/purchase", group_name="供应链",
+    icon="table", icon_color="indigo",
+)
 
-# 后续发布只改地址，保留管理员设置的标题、分组和可见范围
+# 后续发布只改地址，保留管理员设置的标题、分组、颜色和可见范围
 await nav.update(item.id, url="https://example.com/purchase/v2")
 ```
 
 - `update` 只发送指定的字段。传 `group_name=""` 可取消分组，传 `is_active=False` 可停用入口。
+- `icon_color` 使用 12 种预设色之一，详见 `emoo.app_navigation.IconColor`。创建时省略使用默认灰色，更新时省略保留原色，传 `"default"` 恢复灰色。旧平台未返回颜色时，`item.icon_color` 为 `None`，请核实平台版本和实际配置。
 - 设置 `visible_to_all=False` 时，至少指定一个成员（`user_open_ids`）或角色（`ws_group_ids`）。两个列表分别整体替换。改回 `visible_to_all=True` 时会清空两者。
 - 用 `list()` 查看全部入口，`get(item_id)` 查询详情，`delete(item_id)` 删除入口。`reorder(ids)` 需要按新顺序提交全部 ID，包括已停用的入口。
 

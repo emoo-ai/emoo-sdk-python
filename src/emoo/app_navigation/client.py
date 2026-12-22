@@ -1,12 +1,16 @@
 import builtins
+from typing import get_args
 
 from .._base import require_nonempty, segment
-from .types import AppNavigation, OpenMode
+from .types import AppNavigation, IconColor, OpenMode
 
 _PATH = "/open-api/v1/app-navigation"
 
 
 def _fields(**values: object) -> dict[str, object]:
+    color = values.get("icon_color")
+    if color is not None and color not in get_args(IconColor):
+        raise ValueError("icon_color must be a preset icon color")
     return {key: value for key, value in values.items() if value is not None}
 
 
@@ -33,18 +37,19 @@ class AppNavigationAPI:
         url: str,
         group_name: str | None = None,
         icon: str | None = None,
+        icon_color: IconColor | None = None,
         open_mode: OpenMode | None = None,
         is_active: bool | None = None,
         visible_to_all: bool | None = None,
         user_open_ids: builtins.list[str] | None = None,
         ws_group_ids: builtins.list[int] | None = None,
     ) -> AppNavigation:
-        """每次调用均新建入口。保存返回的 id 供后续更新。"""
+        """每次调用均新建入口。省略 icon_color 时使用默认灰色。保存返回的 id 供后续更新。"""
         require_nonempty(title, field="title", fn="AppNavigationAPI.create")
         require_nonempty(url, field="url", fn="AppNavigationAPI.create")
         body = _fields(
-            title=title, url=url, group_name=group_name, icon=icon, open_mode=open_mode,
-            is_active=is_active, visible_to_all=visible_to_all,
+            title=title, url=url, group_name=group_name, icon=icon, icon_color=icon_color,
+            open_mode=open_mode, is_active=is_active, visible_to_all=visible_to_all,
             user_open_ids=user_open_ids, ws_group_ids=ws_group_ids,
         )
         raw = await self._request("POST", _PATH, json=body)
@@ -58,20 +63,21 @@ class AppNavigationAPI:
         url: str | None = None,
         group_name: str | None = None,
         icon: str | None = None,
+        icon_color: IconColor | None = None,
         open_mode: OpenMode | None = None,
         is_active: bool | None = None,
         visible_to_all: bool | None = None,
         user_open_ids: builtins.list[str] | None = None,
         ws_group_ids: builtins.list[int] | None = None,
     ) -> AppNavigation:
-        """仅更新提交的字段。成员和角色列表分别替换，全员可见会清空两者。"""
+        """仅更新提交的字段。icon_color 传 default 可恢复默认灰色。成员和角色列表分别替换，全员可见会清空两者。"""
         if title is not None:
             require_nonempty(title, field="title", fn="AppNavigationAPI.update")
         if url is not None:
             require_nonempty(url, field="url", fn="AppNavigationAPI.update")
         body = _fields(
-            title=title, url=url, group_name=group_name, icon=icon, open_mode=open_mode,
-            is_active=is_active, visible_to_all=visible_to_all,
+            title=title, url=url, group_name=group_name, icon=icon, icon_color=icon_color,
+            open_mode=open_mode, is_active=is_active, visible_to_all=visible_to_all,
             user_open_ids=user_open_ids, ws_group_ids=ws_group_ids,
         )
         if not body:
