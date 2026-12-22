@@ -235,7 +235,7 @@ def test_typed_models_keep_documented_fields():
     from importlib import import_module
     from pydantic import BaseModel
 
-    modules = ("agents", "apps", "chats", "contacts", "kb_docs", "kb_files", "kb_folders",
+    modules = ("agents", "app_navigation", "apps", "chats", "contacts", "kb_docs", "kb_files", "kb_folders",
                "kb_tables", "kb_table_permissions", "kb_table_records", "messages", "search",
                "shortcuts", "work_items", "workspace")
     models = {}
@@ -246,7 +246,9 @@ def test_typed_models_keep_documented_fields():
     for name in _index():
         for key, schema in describe(name)["components"].get("schemas", {}).items():
             if key in models:
-                missing = set(schema.get("properties", {})) - models[key].model_fields.keys()
+                # allOf 继承的属性也可能出现在当前模型的 required 中。
+                fields = set(schema.get("properties", {})).union(schema.get("required", []))
+                missing = fields - models[key].model_fields.keys()
                 assert not missing, (name, key, missing)
 
 
