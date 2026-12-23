@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "emoo 对话能力 OpenAPI",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "description": "AI 对话接口：创建对话、查询对话列表、发送消息、会话管理（历史/改名/删除）、停止生成、消息反馈、工具调用详情、审批卡操作、生成文件下载。\n\n- `POST /chat`：创建对话（可指定标题）\n- `GET /chat`：分页查询对话列表\n- `POST /chat/messages`：发送消息，支持 `stream=true` 走 SSE 流式响应或一次性返回\n- `POST /chat/agent-messages`：Agent 主动推送消息（服务间调用）\n- `GET /chat/{chat_id}/messages`：会话历史消息（二维分组）\n- `PUT /chat/{chat_id}` / `DELETE /chat/{chat_id}` / `POST /chat/batch-delete`：会话改名/删除/批量删除\n- `POST /chat/generation/stop`：停止生成\n- `POST /chat/{chat_id}/messages/{message_id}/feedback`：消息点赞/点踩\n- `GET /chat/messages/{message_id}/tool-calls`：工具调用详情\n- `POST /chat/approvals/{approval_id}/decide` / `revise`：审批卡决策/修订，`POST /chat/approvals/{approval_id}/options` 查询候选项\n- `GET /chat/generated-files/download`：生成文件下载\n\nSSE 事件类型：`status` / `message_id` / `token` / `done` / `error`。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
@@ -75,7 +75,8 @@
             "description": "关联文件 file_key 列表，最多 10 个"
           },
           "ws_agent_key": { "type": "string", "nullable": true, "description": "Agent 标识" },
-          "stream": { "type": "boolean", "nullable": true, "description": "是否流式返回（默认 false）" }
+          "stream": { "type": "boolean", "nullable": true, "description": "是否流式返回（默认 false）" },
+          "web_search": { "type": "boolean", "nullable": true, "description": "本轮是否联网搜索：true 允许并明确告知模型可用网页资料，false 禁止，不传（默认）沿用现状由模型按问题判断。工作区或平台未启用联网搜索、或本轮由第三方智能体接管时，传值会被拒绝；会话里用户说过「不要联网」这类持续指令时，该指令仍然优先。" }
         },
         "required": ["query"]
       },
@@ -512,7 +513,7 @@
     "/chat/messages": {
       "post": {        "tags": ["对话能力"],
         "summary": "发送对话消息",
-        "description": "发送用户问题，返回 AI 回答。支持两种返回模式：\n\n- `stream=false`（默认）：HTTP 一次性返回 `{chat_id, complete_response, message_id}`\n- `stream=true`：返回 SSE 流，事件类型 `status` / `message_id` / `token` / `done` / `error`\n\n- `chat_id` 不传则自动创建新对话。\n- `file_list` 最多 10 个 file_key。\n- `ws_agent_key` 不存在或不属于当前 OAuth Client 工作区 → 4092 invalid_open_api_ws_agent_key。",
+        "description": "发送用户问题，返回 AI 回答。支持两种返回模式：\n\n- `stream=false`（默认）：HTTP 一次性返回 `{chat_id, complete_response, message_id}`\n- `stream=true`：返回 SSE 流，事件类型 `status` / `message_id` / `token` / `done` / `error`\n\n- `chat_id` 不传则自动创建新对话。\n- `file_list` 最多 10 个 file_key。\n- `ws_agent_key` 不存在或不属于当前 OAuth Client 工作区 → 4092 invalid_open_api_ws_agent_key。\n- `web_search` 控制本轮联网：`true` 允许、`false` 禁止、不传沿用现状。工作区或平台总开关未启用联网搜索时传 `true` → 4015 invalid_params（data.reason=web_search_not_enabled）；本轮由第三方智能体（非内置助手）接管时，传 `true` 或 `false` 都 → 4015（data.reason=web_search_unsupported_by_agent），因为那一轮不由我们决定联网与否。",
         "operationId": "addChatMessage",
         "requestBody": {
           "required": true,
@@ -521,14 +522,14 @@
               "schema": { "$ref": "#/components/schemas/AddChatMessageRequest" },
               "example": {
                 "chat_id": 123, "query": "请帮我总结这份文档",
-                "file_list": ["fk_xxx"], "ws_agent_key": "agent_xxx", "stream": false
+                "file_list": ["fk_xxx"], "ws_agent_key": "agent_xxx", "stream": false, "web_search": true
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "成功（code=200）或业务错误（HTTP 仍 200）。stream=true 时为 SSE 流。可能错误码：\n- 4044 chat_message_query_required（query 缺失或为空字符串）\n- 4084 invalid_open_api_user_id\n- 4092 invalid_open_api_ws_agent_key（ws_agent_key 不存在）",
+            "description": "成功（code=200）或业务错误（HTTP 仍 200）。stream=true 时为 SSE 流。可能错误码：\n- 4044 chat_message_query_required（query 缺失或为空字符串）\n- 4084 invalid_open_api_user_id\n- 4092 invalid_open_api_ws_agent_key（ws_agent_key 不存在）\n- 4015 invalid_params（data.reason=web_search_not_enabled：传了 web_search=true 但该工作区未启用联网搜索；data.reason=web_search_unsupported_by_agent：本轮由第三方智能体接管，web_search 无法生效）",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ChatMessageResponse" },

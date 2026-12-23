@@ -72,7 +72,7 @@ async def count_for_key(api, workspace_id, keyword):
 - 写表用 `user.kb_table_records.insert` 或 `update`，先核对字段和权限。
 - 推送用 await api.todos.send(to=open_id, title=title, key=key, source="ERP")。业务键带系统前缀，按人独立办结时加上收件人标识。同工作区同键的所有收件人都会被 resolve(key) 核销。超时后先 status(key)，不要盲目重发。重开用 reopen(key)，批量状态变更和查询用 update_status(thread_keys, status)、query_status(thread_keys)。
 - 待办创建、更新和推送建议传带时区的 due_at。新版 EMOO 可同时传 due_has_time=True 表示到点截止（含午夜），False 表示当天结束后截止。直发 work_items.send 用日期或上海时间到分钟的文本区分精度。兼容旧版时省略 due_has_time，直发只传日期。
-- 普通对话用 chats.send_message，流式用 chats.stream_message。批量写入检查逐项结果。
+- 普通对话用 chats.send_message，流式用 chats.stream_message。要不要联网由 web_search 决定：True 允许、False 禁止、不传沿用现状由模型判断；工作区没开联网却传 True，或本轮由第三方智能体接管，都会被拒（4015，data.reason 区分原因）。批量写入检查逐项结果。
 - 方法不确定时运行 `python -m emoo schema` 查 operationId，再运行 `python -m emoo schema listRecords` 查看这一项的字段、响应和 python_methods。目录权限缺失时不能推断有权。通用调用示例为 `await user.call("listRecords", body={"table_key": key})`，路径和查询参数分别传 path、query。返回值已经解开 data，HTTP 200 的业务失败也会抛 EmooError。
 
 ## 通讯录成员和角色

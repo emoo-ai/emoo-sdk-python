@@ -259,6 +259,7 @@ async def test_send_message_with_all_optional() -> None:
             chat_id=123,
             file_list=["fk_a", "fk_b"],
             ws_agent_key="agent_xxx",
+            web_search=True,
         )
 
         body = _body_of(route)
@@ -268,7 +269,65 @@ async def test_send_message_with_all_optional() -> None:
             "chat_id": 123,
             "file_list": ["fk_a", "fk_b"],
             "ws_agent_key": "agent_xxx",
+            "web_search": True,
         }
+    await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "web_search, expected",
+    [
+        (True, {"query": "今年的政策有什么变化", "stream": False, "web_search": True}),
+        (False, {"query": "今年的政策有什么变化", "stream": False, "web_search": False}),
+        (None, {"query": "今年的政策有什么变化", "stream": False}),
+    ],
+    ids=["on", "off", "omitted"],
+)
+async def test_send_message_web_search_is_three_state(web_search, expected) -> None:
+    """契约 v2.4.0：False 要发出去（禁止本轮联网），不传才是沿用现状。"""
+    client = _client()
+    with respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/chat/messages").mock(
+            return_value=httpx.Response(
+                200,
+                json=_envelope(
+                    {"chat_id": 1, "complete_response": "...", "message_id": 2}
+                ),
+            )
+        )
+        await client.chats.send_message(
+            query="今年的政策有什么变化", web_search=web_search
+        )
+
+        assert _body_of(route) == expected
+    await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason",
+    ["web_search_not_enabled", "web_search_unsupported_by_agent"],
+)
+async def test_send_message_surfaces_web_search_refusals(reason) -> None:
+    """两种拒收都是 HTTP 200 + 4015，调用方要能从 data.reason 看出是哪种。"""
+    client = _client()
+    with respx.mock(base_url=BASE_URL) as router:
+        router.post("/open-api/v1/chat/messages").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "code": 4015,
+                    "message": "invalid_params",
+                    "data": {"reason": reason},
+                },
+            )
+        )
+        with pytest.raises(EmooError) as exc:
+            await client.chats.send_message(query="今年的政策", web_search=True)
+
+        assert exc.value.code == 4015
+        assert exc.value.data == {"reason": reason}
     await client.close()
 
 
@@ -323,6 +382,26 @@ async def test_stream_message_parses_events() -> None:
         assert events[1].data == "456"
         assert events[2].data == "你好"
         assert events[4].data == ""
+    await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("web_search, expected", [(False, False), (None, None)], ids=["off", "omitted"])
+async def test_stream_message_forwards_web_search(web_search, expected) -> None:
+    """流式和非流式各自拼一次 body，这里单独盯住流式那条路没漏传。"""
+    client = _client()
+    with respx.mock(base_url=BASE_URL) as router:
+        route = router.post("/open-api/v1/chat/messages").mock(
+            return_value=httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text=_sse([("done", "")]),
+            )
+        )
+        async for _ in client.chats.stream_message(query="你好", web_search=web_search):
+            pass
+
+        assert _body_of(route).get("web_search") == expected
     await client.close()
 
 
