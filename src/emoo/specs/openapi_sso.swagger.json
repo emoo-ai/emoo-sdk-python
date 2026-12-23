@@ -1,0 +1,120 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "emoo 工作区 SSO 开通",
+    "version": "1.0.0",
+    "description": "工作区管理员或拥有者在主站 /sso/provision 确认 OAuth 应用、项目、环境及可信域名。服务端使用该应用的 OAuth 令牌领取 SSO 凭据。仅限工作区级应用。管理员确认时一并授权该 OAuth 应用以其身份调用开放接口，绑定信息返回该管理员的 open_id。"
+  },
+  "servers": [
+    { "url": "http://localhost:8000/open-api/v1", "description": "本地开发" },
+    { "url": "https://app.emooai.com/open-api/v1", "description": "SaaS 生产" }
+  ],
+  "security": [{ "BearerAuth": [] }],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": { "type": "http", "scheme": "bearer", "description": "仅限获授权的工作区 OAuth 应用。不接受 API Key，无需 Emoo-User-Id。" }
+    },
+    "schemas": {
+      "WorkspaceId": { "type": "integer", "format": "int64", "minimum": 1, "description": "必须与 OAuth 所属工作区一致" },
+      "ProjectId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$", "example": "orders-demo" },
+      "Environment": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$", "example": "demo" },
+      "ProvisionSsoAppRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workspace_id", "project_id", "environment", "domain", "code_verifier"],
+        "properties": {
+          "workspace_id": { "$ref": "#/components/schemas/WorkspaceId" },
+          "project_id": { "$ref": "#/components/schemas/ProjectId" },
+          "environment": { "$ref": "#/components/schemas/Environment" },
+          "domain": {
+            "type": "string", "maxLength": 253, "example": "orders.example.com",
+            "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
+            "description": "管理员确认的完整小写域名，不含协议、通配、端口或路径。"
+          },
+          "code_verifier": {
+            "type": "string", "writeOnly": true, "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+            "description": "初始化服务端生成的随机串，授权链接仅携带对应的 S256 code_challenge。"
+          }
+        }
+      },
+      "SsoAppBinding": {
+        "type": "object",
+        "required": ["workspace_id", "project_id", "environment", "app_id", "client_id", "is_active", "redirect_uris", "backchannel_logout_uri", "approved_by_open_id"],
+        "properties": {
+          "workspace_id": { "$ref": "#/components/schemas/WorkspaceId" },
+          "project_id": { "$ref": "#/components/schemas/ProjectId" },
+          "environment": { "$ref": "#/components/schemas/Environment" },
+          "app_id": { "type": "integer", "format": "int64", "description": "SSO 应用 ID" },
+          "client_id": { "type": "string", "description": "登录用 SSO Client ID，与工作区 OAuth Client ID 分开保存。" },
+          "is_active": { "type": "boolean" },
+          "redirect_uris": { "type": "array", "items": { "type": "string", "format": "uri" } },
+          "backchannel_logout_uri": { "type": "string", "description": "当前退出通知地址，管理员清空后为空字符串。" },
+          "approved_by_open_id": { "type": "string", "nullable": true, "description": "点击授权的管理员在该工作区的 open_id。管理员已确认该 OAuth 应用可以此身份、通过 Emoo-User-Id 调用开放接口（发布智能体、同步角色与访问权限等）；授权人已不在工作区时为空。" }
+        }
+      },
+      "SsoAppBindingResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string" },
+          "data": { "$ref": "#/components/schemas/SsoAppBinding" }
+        }
+      },
+      "ProvisionSsoAppResponse": {
+        "type": "object",
+        "properties": {
+          "code": { "type": "integer", "example": 200 },
+          "message": { "type": "string" },
+          "data": {
+            "allOf": [
+              { "$ref": "#/components/schemas/SsoAppBinding" },
+              { "type": "object", "properties": {
+                "client_secret": { "type": "string", "readOnly": true, "description": "仅首次创建成功时返回。立即保存到服务端密钥存储，禁止写日志。" }
+              } }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/sso/app": {
+      "get": {
+        "tags": ["工作区 SSO"],
+        "operationId": "getSsoAppBinding",
+        "summary": "查询已授权项目的 SSO 应用",
+        "description": "按工作区、项目、环境查询当前应用状态及实际登记地址。仅原 OAuth 应用可查，绝不返回密钥。",
+        "parameters": [
+          { "name": "workspace_id", "in": "query", "required": true, "schema": { "$ref": "#/components/schemas/WorkspaceId" } },
+          { "name": "project_id", "in": "query", "required": true, "schema": { "$ref": "#/components/schemas/ProjectId" } },
+          { "name": "environment", "in": "query", "required": true, "schema": { "$ref": "#/components/schemas/Environment" } }
+        ],
+        "responses": {
+          "200": { "description": "当前绑定", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SsoAppBindingResponse" } } } },
+          "400": { "description": "参数无效" },
+          "401": { "description": "认证失败" },
+          "403": { "description": "无权访问或尚未绑定" },
+          "429": { "description": "请求过于频繁" }
+        }
+      },
+      "post": {
+        "tags": ["工作区 SSO"],
+        "operationId": "provisionSsoApp",
+        "summary": "开通工作区 SSO 应用并登记回调",
+        "description": "管理员确认后 10 分钟内提交。平台按 HTTPS 域名生成 /api/me/callback 和 /api/me/backchannel-logout。同一绑定重试仅返回元数据，状态和凭据不变。必须检查业务码。",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProvisionSsoAppRequest" } } }
+        },
+        "responses": {
+          "200": { "description": "code=200 成功。4220 授权已过期或校验失败，4224 授权人已无权限，错误时 data 为空。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProvisionSsoAppResponse" } } } },
+          "400": { "description": "参数无效" },
+          "401": { "description": "认证失败" },
+          "403": { "description": "应用未获授权或不属于目标工作区" },
+          "409": { "description": "域名或应用当前登记地址与授权配置冲突，未覆盖" },
+          "429": { "description": "请求过于频繁" }
+        }
+      }
+    }
+  }
+}

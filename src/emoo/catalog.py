@@ -131,6 +131,8 @@ _METHODS = {
     "withdrawSentBatch": ["work_items.withdraw_sent"],
     "trackSentBatch": ["work_items.track_sent"],
     "getWorkspace": ["workspace.get"],
+    "getSsoAppBinding": ["sso_apps.get"],
+    "provisionSsoApp": ["sso_apps.provision"],
 }
 
 

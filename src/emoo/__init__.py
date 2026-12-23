@@ -21,6 +21,7 @@ from .kb_tables import ColumnsAPI, TablesAPI
 from .messages import MessagesAPI
 from .search import SearchAPI
 from .shortcuts import ShortcutsAPI
+from .sso_apps import SsoAppsAPI
 from .tasks import Knowledge, Todos
 from .work_items import WorkItemsAPI
 from .workspace import WorkspaceAPI
@@ -113,6 +114,12 @@ class Emoo(_API):
                 raise ValueError("API Key 已绑定用户")
             user_id = _identity(user_id)
         super().__init__(Session(base_url, client_id, client_secret, api_key, timeout), user_id)
+
+    @property
+    def sso_apps(self) -> SsoAppsAPI:
+        if self._user or self._session.api_key:
+            raise ValueError("SSO 开通需要未绑定用户的 OAuth 应用客户端")
+        return SsoAppsAPI(self._request, self._session.base_url, self._session._id)
 
     @property
     def dev_gateway(self):

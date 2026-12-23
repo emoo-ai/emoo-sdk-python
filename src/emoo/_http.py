@@ -121,7 +121,14 @@ class Session:
             raise ValueError("重置密码需要私有化平台管理员本人创建且绑定自己的 API Key")
         if path == "/open-api/v1/chat/agent-messages" and (self.api_key or user):
             raise ValueError("Agent 主动推送请使用未绑定用户的 OAuth 应用客户端")
+        if path == "/open-api/v1/sso/app":
+            if self.api_key or user:
+                raise ValueError("SSO 开通需要未绑定用户的 OAuth 应用客户端")
+            if params and (method != "GET" or set(params) - {"workspace_id", "project_id", "environment"}):
+                raise ValueError("SSO 开通校验串只能通过 POST 请求体提交")
+            deployment(self.base_url)
         if not self.api_key and not user and path not in {
+            "/open-api/v1/sso/app",
             "/open-api/v1/chat/agent-messages", "/open-api/v1/workspace", "/open-api/v1/message", "/open-api/v1/message/batch",
             "/open-api/v1/message/status", "/open-api/v1/message/status/query",
         }:
