@@ -3,7 +3,7 @@
   "info": {
     "title": "emoo 工作项 OpenAPI",
     "version": "2.8.0",
-    "description": "统一工作项：首页待办与消息已合并，自建 TODO 与外部系统推送的消息在同一个列表里管理。\n\n**两类入口**：\n\n- **个人管理**（`/work_item*`）：操作调用者本人的工作项与 Tag。内容层（content / due_at / 删除）仅 `self` 来源可操作，推送项传入会被拒绝（4015）；态度层（标签 / 状态 / 稍后提醒）全来源可操作。私人数据——仅操作当前认证用户本人（access_token 或 API Key 绑定用户）的数据，不接受 user 标识入参。\n- **消息推送与回调**（`/message*`）：外部系统给工作区用户推送消息，落地为 `source=push` 的工作项并实时提醒；带 `thread_key` 幂等（同 key 重推刷新内容并浮回，**重推即复活**——已核销/勾掉的条目重推后回到待处理），支持 `DELETE /message` 单条删除及 `DELETE /message/batch` 批量删除失效推送待办（每条按 thread_key + 收件人配对，不记完成；1～50 条，逐项返回结果、每项独立事务、不整体原子，每次批量请求消耗 1 次请求额度）；配套三件套：`POST /message/batch` 批量推送（≤50 条/次，逐条校验落库、逐条返回结果，不整体原子，每次请求消耗 1 次请求额度）、`POST /message/status` 按 `thread_keys`（≤100）批量核销/复活、`POST /message/status/query` 对账查询（返回各收件人 status/has_read/done_source，`done_source` 区分源侧核销与用户个人勾掉）。\n\n**权限**：OAuth Client（服务身份）默认放行——client 归属 workspace 即可，无需用户身份与 WS_MESSAGE ADD；API Key 调用需绑定用户具备 WS_MESSAGE ADD 权限；限流（429/4154）对两类身份均生效。\n\n**时间字段**：入参一律 ISO 8601，带偏移量按绝对时刻解析（`Z`=UTC、`+08:00`=北京时间），建议始终带偏移量；不带偏移量按服务器时区（Asia/Shanghai）解释，不建议。响应中的时间字段统一 UTC（`Z` 或 `+00:00` 后缀，二者等价）。",
+    "description": "统一工作项：首页待办与消息已合并，自建 TODO 与外部系统推送的消息在同一个列表里管理。\n\n**两类入口**：\n\n- **个人管理**（`/work_item*`）：操作调用者本人的工作项与 Tag。内容层（content / due_at / 删除）仅 `self` 来源可操作，推送项传入会被拒绝（4015）；态度层（标签 / 状态 / 稍后提醒）全来源可操作。私人数据——仅操作当前认证用户本人（access_token 或 API Key 绑定用户）的数据，不接受 user 标识入参。\n- **消息推送与回调**（`/message*`）：外部系统给工作区用户推送消息，落地为 `source=push` 的工作项并实时提醒；带 `thread_key` 幂等（同 key 重推刷新内容并浮回，**重推即复活**——已核销/勾掉的条目重推后回到待处理），支持 `DELETE /message` 单条删除及 `DELETE /message/batch` 批量删除失效推送待办（每条按 thread_key + 收件人配对，不记完成；1～50 条，逐项返回结果、每项独立事务、不整体原子，每次批量请求消耗 1 次请求额度）；配套三件套：`POST /message/batch` 批量推送（≤50 条/次，逐条校验落库、逐条返回结果，不整体原子，每次请求消耗 1 次请求额度）、`POST /message/status` 按 `thread_keys`（≤100）批量核销/复活、`POST /message/status/query` 对账查询（返回各收件人 status/has_read/done_source，`done_source` 区分源侧核销与用户个人勾掉）。\n\n**权限**：OAuth Client（服务身份）默认放行——client 归属 workspace 即可，无需用户身份与 WS_MESSAGE ADD；API Key 推送（单条/批量）与对账查询只需绑定用户是本工作区有效成员，删除与核销/复活需绑定用户具备 WS_MESSAGE ADD 权限（工作区管理员/所有者）；限流（429/4154）对两类身份均生效。\n\n**时间字段**：入参一律 ISO 8601，带偏移量按绝对时刻解析（`Z`=UTC、`+08:00`=北京时间），建议始终带偏移量；不带偏移量按服务器时区（Asia/Shanghai）解释，不建议。响应中的时间字段统一 UTC（`Z` 或 `+00:00` 后缀，二者等价）。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
   "servers": [
@@ -531,13 +531,15 @@
                         "properties": {
                           "emoo_user_id": { "type": "string", "description": "收件人 open_id" },
                           "item_id": { "type": "integer", "description": "工作项 id" },
+                          "chat_id": { "type": "integer", "nullable": true, "description": "对话 ID；agent 推送指向所在会话，normal 推送为 null" },
+                          "chat_message_id": { "type": "integer", "nullable": true, "description": "chat 内消息 ID；agent 推送指向所在消息（带审批卡时为卡消息），normal 推送为 null" },
                           "status": { "type": "string", "enum": ["pending", "done"] },
                           "has_read": { "type": "boolean" },
                           "done_source": { "type": "string", "nullable": true, "enum": ["source", "user", null], "description": "完成来源：source=源系统核销；user=用户个人勾掉（勾掉≠已处理，催办名单应包含）；null=未完成。重推与复活都会清空" },
                           "due_at": { "type": "string", "format": "date-time", "nullable": true },
                           "updated_at": { "type": "string", "format": "date-time" }
                         },
-                        "required": ["emoo_user_id", "item_id", "status", "has_read", "done_source", "updated_at"]
+                        "required": ["emoo_user_id", "item_id", "chat_id", "chat_message_id", "status", "has_read", "done_source", "updated_at"]
                       }
                     }
                   },
@@ -1185,7 +1187,7 @@
       "post": {
         "tags": ["工作项/消息推送与回调"],
         "summary": "推送消息",
-        "description": "根据 `message_type` 走不同分支：\n\n- `normal`：必须带 `normal_message_info`（from_title 必填）。content 支持普通文本或 Markdown，完整原文保存在工作项，不再截断为 500 字。\n- `agent`：必须带 `agent_message_info`（ws_agent_key 必填）。content 完整原文同时保存在工作项和 chat 表（assistant 消息），原对话跳转保持不变；可选 `approval_request`（字段同回合内审批协议）在收件人与该 agent 的会话里落一张审批卡，待办指向该会话——首页只显示摘要，进入会话才渲染卡、在卡上决策。新建对话的标题优先用 `agent_message_info.title`，不传时纯文件消息用文件名、否则用 content 去掉 Markdown 后截取前 20 字（不调用模型生成标题）；沿用已有对话（传 chat_id）时标题不变。\n\n每次推送在目标用户待办列表落地一条工作项并实时提醒；带 `thread_key` 时同 (workspace, user, thread_key) 只保留一条，重推刷新内容并浮回（**重推即复活**：已核销/勾掉的条目重推后回到待处理并重置未读）。批量场景用 `POST /message/batch`。\n\n目标用户优先取 body 中 `emoo_user_id`，未传时取请求头 `Emoo-User-Id`，两者都没有返 4084。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 需绑定用户具备 WS_MESSAGE ADD 权限。\n\n**Markdown 展示**：沿用现有 content 字段，无需新增字段或修改调用方式；标题、加粗、列表、引用、链接、代码块和表格可用于推送正文。首页列表、小助手及手机摘要卡片使用由代码生成的纯文本预览（去 Markdown、合并空白后最多 500 字，不调用 AI），展开后读取完整原文并按 Markdown 渲染。普通文本可直接沿用；个人创建/编辑仍是普通文本，最多 500 字。渲染时过滤危险 HTML 与链接。JSON 中的正文换行使用转义字符 \\n。历史已被截断的消息无法恢复丢失的正文；同 thread_key 重推可替换为完整内容。",
+        "description": "根据 `message_type` 走不同分支：\n\n- `normal`：必须带 `normal_message_info`（from_title 必填）。content 支持普通文本或 Markdown，完整原文保存在工作项，不再截断为 500 字。\n- `agent`：必须带 `agent_message_info`（ws_agent_key 必填）。content 完整原文同时保存在工作项和 chat 表（assistant 消息），原对话跳转保持不变；可选 `approval_request`（字段同回合内审批协议）在收件人与该 agent 的会话里落一张审批卡，待办指向该会话——首页只显示摘要，进入会话才渲染卡、在卡上决策。新建对话的标题优先用 `agent_message_info.title`，不传时纯文件消息用文件名、否则用 content 去掉 Markdown 后截取前 20 字（不调用模型生成标题）；沿用已有对话（传 chat_id）时标题不变。\n\n每次推送在目标用户待办列表落地一条工作项并实时提醒；带 `thread_key` 时同 (workspace, user, thread_key) 只保留一条，重推刷新内容并浮回（**重推即复活**：已核销/勾掉的条目重推后回到待处理并重置未读）。批量场景用 `POST /message/batch`。\n\n目标用户优先取 body 中 `emoo_user_id`，未传时取请求头 `Emoo-User-Id`，两者都没有返 4084。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 绑定用户是本工作区有效成员即可（无需 WS_MESSAGE ADD）。\n\n**Markdown 展示**：沿用现有 content 字段，无需新增字段或修改调用方式；标题、加粗、列表、引用、链接、代码块和表格可用于推送正文。首页列表、小助手及手机摘要卡片使用由代码生成的纯文本预览（去 Markdown、合并空白后最多 500 字，不调用 AI），展开后读取完整原文并按 Markdown 渲染。普通文本可直接沿用；个人创建/编辑仍是普通文本，最多 500 字。渲染时过滤危险 HTML 与链接。JSON 中的正文换行使用转义字符 \\n。历史已被截断的消息无法恢复丢失的正文；同 thread_key 重推可替换为完整内容。",
         "operationId": "pushMessage",
         "requestBody": {
           "required": true,
@@ -1256,6 +1258,10 @@
             "description": "认证失败（4084）",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
           },
+          "403": {
+            "description": "权限不足：API Key 绑定用户不是本工作区有效成员（未加入、已移出或已停用）；推送无需 WS_MESSAGE ADD",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+          },
           "400": {
             "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：message_type 非法 / message_type=normal 时缺 normal_message_info / message_type=agent 时缺 agent_message_info / content 缺失 / thread_key 超过 128 字符 / chat_id 非正整数。",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
@@ -1271,7 +1277,7 @@
           "工作项/消息推送与回调"
         ],
         "summary": "删除指定收件人的推送待办",
-        "description": "源系统撤销分配时使用。按当前 workspace + thread_key + 指定收件人硬删除 source=push 的工作项，待处理和已完成项均可删除；不影响其他收件人、其他工作区或自建待办。不记完成、不增加已完成计数，不删除关联聊天。删除后 emoo 不保留该待办及其撤销历史，由源系统记录。\n\n幂等：收件人有效但没有匹配推送项（含重复删除）时返回成功、deleted_count=0。删除提交后向该收件人实时发送 work_item.deleted，页面移除条目并刷新统计。删除后同 key 重推会新建待办；调用方应避免迟到重推重新创建已撤销待办。\n\n权限与推送一致：OAuth Client 无用户身份即可调用；API Key 需绑定用户具备 WS_MESSAGE ADD 权限。thread_key 未绑定来源系统，请遵守工作区内全局唯一的系统前缀约定。",
+        "description": "源系统撤销分配时使用。按当前 workspace + thread_key + 指定收件人硬删除 source=push 的工作项，待处理和已完成项均可删除；不影响其他收件人、其他工作区或自建待办。不记完成、不增加已完成计数，不删除关联聊天。删除后 emoo 不保留该待办及其撤销历史，由源系统记录。\n\n幂等：收件人有效但没有匹配推送项（含重复删除）时返回成功、deleted_count=0。删除提交后向该收件人实时发送 work_item.deleted，页面移除条目并刷新统计。删除后同 key 重推会新建待办；调用方应避免迟到重推重新创建已撤销待办。\n\n权限：OAuth Client 无用户身份即可调用；API Key 需绑定用户具备 WS_MESSAGE ADD 权限（普通成员可推送，但不能删除）。thread_key 未绑定来源系统，请遵守工作区内全局唯一的系统前缀约定。",
         "operationId": "deleteMessage",
         "requestBody": {
           "required": true,
@@ -1345,7 +1351,7 @@
       "post": {
         "tags": ["工作项/消息推送与回调"],
         "summary": "批量核销/复活工作项",
-        "description": "源系统回调：按 `thread_keys`（≤100，去重保序，逐 key 独立）批量核销/复活工作项，幂等（重复调用安全，只更新需要变更的条目）。\n\n- `resolved`：源系统已办结 → 该 thread_key 在当前 workspace 下**所有用户**的待处理条目自动标记 done（核销，done_source=source）\n- `reopened`：源系统撤回/重开 → 已完成条目回到待处理并重置未读（浮回找上门）\n\n注意：重推同 thread_key 也会复活对应收件人的条目（内容有变化时用重推，内容没变才用 reopened）。\n\n业务状态的权威永远在源系统，emoo 只维护「我的列表还显不显示」。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 调用需绑定用户具备 WS_MESSAGE ADD 权限，与推送对齐——能推送的才能核销/复活。范围限定在当前 workspace。",
+        "description": "源系统回调：按 `thread_keys`（≤100，去重保序，逐 key 独立）批量核销/复活工作项，幂等（重复调用安全，只更新需要变更的条目）。\n\n- `resolved`：源系统已办结 → 该 thread_key 在当前 workspace 下**所有用户**的待处理条目自动标记 done（核销，done_source=source）\n- `reopened`：源系统撤回/重开 → 已完成条目回到待处理并重置未读（浮回找上门）\n\n注意：重推同 thread_key 也会复活对应收件人的条目（内容有变化时用重推，内容没变才用 reopened）。\n\n业务状态的权威永远在源系统，emoo 只维护「我的列表还显不显示」。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 调用需绑定用户具备 WS_MESSAGE ADD 权限（普通成员可推送，但不能核销/复活）。范围限定在当前 workspace。",
         "operationId": "updateMessageStatus",
         "requestBody": {
           "required": true,
@@ -1403,7 +1409,7 @@
       "post": {
         "tags": ["工作项/消息推送与回调"],
         "summary": "批量推送消息",
-        "description": "批量推送（fan-out 场景）：`messages` ≤50 条，每条与 `POST /message` 完全同构（含各自的 emoo_user_id / thread_key）。\n\n**逐条处理，不整体原子**：逐条校验落库、逐条返回结果，部分失败不影响其他条；每条独立事务 + 独立 WebSocket 提醒。\n\n**限流按请求计数**：每次批量请求消耗 1 次请求额度，与批内消息条数无关；同一 API Key / OAuth Client 的单条推送、批量推送及其他受限接口共享额度（默认 300 次请求/分钟，工作区可配置）。超限整体拒绝（HTTP 429，4154 + retry_after），无部分成功。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 需绑定用户具备 WS_MESSAGE ADD 权限。\n\n每条消息沿用 content 字段传递完整普通文本或 Markdown，正文完整保存，折叠预览和展开渲染规则与单条推送一致。agent 类型新建对话的标题优先取 `agent_message_info.title`，不传用 content 截断，不调用模型生成标题。",
+        "description": "批量推送（fan-out 场景）：`messages` ≤50 条，每条与 `POST /message` 完全同构（含各自的 emoo_user_id / thread_key）。\n\n**逐条处理，不整体原子**：逐条校验落库、逐条返回结果，部分失败不影响其他条；每条独立事务 + 独立 WebSocket 提醒。\n\n**限流按请求计数**：每次批量请求消耗 1 次请求额度，与批内消息条数无关；同一 API Key / OAuth Client 的单条推送、批量推送及其他受限接口共享额度（默认 300 次请求/分钟，工作区可配置）。超限整体拒绝（HTTP 429，4154 + retry_after），无部分成功。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 绑定用户是本工作区有效成员即可（无需 WS_MESSAGE ADD）。\n\n每条消息沿用 content 字段传递完整普通文本或 Markdown，正文完整保存，折叠预览和展开渲染规则与单条推送一致。agent 类型新建对话的标题优先取 `agent_message_info.title`，不传用 content 截断，不调用模型生成标题。",
         "operationId": "batchPushMessage",
         "requestBody": {
           "required": true,
@@ -1454,6 +1460,10 @@
             "description": "认证失败（OAuth Client / API Key 无效）",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
           },
+          "403": {
+            "description": "API Key 绑定用户不是本工作区有效成员（未加入、已移出或已停用），整批拒绝；推送无需 WS_MESSAGE ADD",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+          },
           "400": {
             "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：messages 缺失/空数组/超 50 条/含非对象项。",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
@@ -1467,7 +1477,7 @@
       "delete": {
         "tags": ["工作项/消息推送与回调"],
         "summary": "批量删除指定收件人的推送待办",
-        "description": "源系统批量撤销分配时使用，保留单条 `DELETE /message`。请求 `messages` 为 1～50 个对象，每条必须显式配对 `thread_key`（非空，≤128 字符）与 `emoo_user_id`（收件人 open_id，非空，≤100 字符），不回退到请求头或调用者身份。每条只硬删除当前 workspace、指定收件人、指定 thread_key 的 source=push 工作项；不影响其他收件人、工作区或自建待办，不记完成，也不删除关联聊天。\n\n**先验证整批结构，再逐项处理**：顶层非对象、messages 缺失/非数组/空数组/超 50 条或包含非对象项时，整批返回 HTTP 400，不进行任何删除。条目对象内字段缺失、null、空白或超长等校验错误只使该条 code=400；业务错误（如 4006 workspace_not_found、4012 data_not_found）也逐项返回，其他成功项不受影响。每项独立事务；实际删除项在提交后各自发送 work_item.deleted 通知，不整体原子，结果顺序与请求一致且不去重。\n\n**幂等与计数**：有效收件人无匹配项或重复删除仍为 code=200、deleted_count=0，并计入 success_count；实际删除返回 deleted_count=1。响应只有 success_count/failure_count/results，不提供汇总 deleted_count。emoo 不保留删除历史；同 key 重推会新建待办，调用方应避免迟到重推。\n\n**限流按请求计数**：单次 batch 只消耗 1 次请求额度，与条目数无关；同一 API Key / OAuth Client 的所有受限 OpenAPI 共享分钟额度（默认 300 次请求/分钟，工作区可配置）。超限整批拒绝（HTTP 429、code=4154 rate_limit_exceeded），无任何删除。\n\n**权限与推送一致**：OAuth Client 无用户身份的服务调用默认放行；API Key 需绑定用户具备 WS_MESSAGE ADD 权限。thread_key 未绑定来源系统，请遵守工作区内全局唯一的系统前缀约定。",
+        "description": "源系统批量撤销分配时使用，保留单条 `DELETE /message`。请求 `messages` 为 1～50 个对象，每条必须显式配对 `thread_key`（非空，≤128 字符）与 `emoo_user_id`（收件人 open_id，非空，≤100 字符），不回退到请求头或调用者身份。每条只硬删除当前 workspace、指定收件人、指定 thread_key 的 source=push 工作项；不影响其他收件人、工作区或自建待办，不记完成，也不删除关联聊天。\n\n**先验证整批结构，再逐项处理**：顶层非对象、messages 缺失/非数组/空数组/超 50 条或包含非对象项时，整批返回 HTTP 400，不进行任何删除。条目对象内字段缺失、null、空白或超长等校验错误只使该条 code=400；业务错误（如 4006 workspace_not_found、4012 data_not_found）也逐项返回，其他成功项不受影响。每项独立事务；实际删除项在提交后各自发送 work_item.deleted 通知，不整体原子，结果顺序与请求一致且不去重。\n\n**幂等与计数**：有效收件人无匹配项或重复删除仍为 code=200、deleted_count=0，并计入 success_count；实际删除返回 deleted_count=1。响应只有 success_count/failure_count/results，不提供汇总 deleted_count。emoo 不保留删除历史；同 key 重推会新建待办，调用方应避免迟到重推。\n\n**限流按请求计数**：单次 batch 只消耗 1 次请求额度，与条目数无关；同一 API Key / OAuth Client 的所有受限 OpenAPI 共享分钟额度（默认 300 次请求/分钟，工作区可配置）。超限整批拒绝（HTTP 429、code=4154 rate_limit_exceeded），无任何删除。\n\n**权限与单删一致**：OAuth Client 无用户身份的服务调用默认放行；API Key 需绑定用户具备 WS_MESSAGE ADD 权限。thread_key 未绑定来源系统，请遵守工作区内全局唯一的系统前缀约定。",
         "operationId": "batchDeleteMessage",
         "requestBody": {
           "required": true,
@@ -1561,7 +1571,7 @@
       "post": {
         "tags": ["工作项/消息推送与回调"],
         "summary": "对账查询",
-        "description": "按 `thread_keys`（≤100，去重保序）返回各收件人的工作项状态。两个用途：**重试前查重**（该 key 是否已推过、落给了谁）与**状态对账**（分批扫全量 key 对比 outbox）。\n\n`done_source` 区分完成来源：`source`=源系统核销、`user`=用户个人勾掉（**用户勾掉≠已处理**，催办名单应包含 status=pending 或 done_source=user 的收件人）、`null`=未完成。\n\n返回按请求顺序包含全部请求 key，从未推送过的 key 返回空 items；items 不分页（条目数 = 当初推送的 fan-out 人数）。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 需绑定用户具备 WS_MESSAGE ADD 权限，与推送对齐。",
+        "description": "按 `thread_keys`（≤100，去重保序）返回各收件人的工作项状态。两个用途：**重试前查重**（该 key 是否已推过、落给了谁）与**状态对账**（分批扫全量 key 对比 outbox）。\n\n`done_source` 区分完成来源：`source`=源系统核销、`user`=用户个人勾掉（**用户勾掉≠已处理**，催办名单应包含 status=pending 或 done_source=user 的收件人）、`null`=未完成。\n\n返回按请求顺序包含全部请求 key，从未推送过的 key 返回空 items；items 不分页（条目数 = 当初推送的 fan-out 人数）。\n\n**服务间调用**：OAuth Client 无用户身份即可调用（无需 Emoo-User-Id）；API Key 与推送一致，API Key 绑定用户是本工作区有效成员即可（无需 WS_MESSAGE ADD）。",
         "operationId": "queryMessageStatus",
         "requestBody": {
           "required": true,
@@ -1594,8 +1604,8 @@
                           {
                             "thread_key": "oa:approval-8821",
                             "items": [
-                              { "emoo_user_id": "ou_aaa", "item_id": 1001, "status": "pending", "has_read": false, "done_source": null, "due_at": "2026-09-10T10:00:00Z", "updated_at": "2026-09-09T09:00:00Z" },
-                              { "emoo_user_id": "ou_bbb", "item_id": 1002, "status": "done", "has_read": true, "done_source": "user", "due_at": "2026-09-10T10:00:00Z", "updated_at": "2026-09-09T10:00:00Z" }
+                              { "emoo_user_id": "ou_aaa", "item_id": 1001, "chat_id": 200, "chat_message_id": 300, "status": "pending", "has_read": false, "done_source": null, "due_at": "2026-09-10T10:00:00Z", "updated_at": "2026-09-09T09:00:00Z" },
+                              { "emoo_user_id": "ou_bbb", "item_id": 1002, "chat_id": null, "chat_message_id": null, "status": "done", "has_read": true, "done_source": "user", "due_at": "2026-09-10T10:00:00Z", "updated_at": "2026-09-09T10:00:00Z" }
                             ]
                           },
                           { "thread_key": "oa:approval-9999", "items": [] }
@@ -1610,6 +1620,10 @@
           "401": {
             "description": "认证失败（OAuth Client / API Key 无效）",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
+          },
+          "403": {
+            "description": "权限不足：API Key 绑定用户不是本工作区有效成员（未加入、已移出或已停用）；查询无需 WS_MESSAGE ADD",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
           },
           "400": {
             "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：thread_keys 缺失/空数组/超 100 条、含空串或纯空白串、单项超 128 字符。",
