@@ -57,7 +57,7 @@ async def test_dispatch_every_public_operation():
                 assert (await user.call(name, query={"token": "download"})).content == b"pdf"
             else:
                 route.mock(return_value=ok({"name": name}))
-                caller = api if name == "addAgentMessage" else user
+                caller = api if name in ("addAgentMessage", "getSsoAppBinding", "provisionSsoApp") else user
                 if name in ("resetWsUserPassword", "batchResetWsUserPasswords"):
                     caller = key
                 assert await caller.call(name, path=path) == {"name": name}

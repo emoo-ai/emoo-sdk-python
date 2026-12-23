@@ -324,7 +324,9 @@ page = await user.chats.query_approval_options(
 
 ## 接口范围
 
-随包契约对应 120 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
+随包契约对应 122 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
+
+支持工作区 SSO 自动开通的部署可在服务端通过 `api.sso_apps` 生成管理员确认链接、开通应用及查询绑定。需要独立 OAuth 应用身份，详见[开通流程](https://github.com/emoo-ai/emoo-sdk-python/blob/main/docs/sso.md#开通工作区-sso-应用)。
 
 ### 在 EMOO 中联调本地智能体
 
