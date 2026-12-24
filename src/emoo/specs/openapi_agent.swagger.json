@@ -404,7 +404,7 @@
           "approval_id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "agent 生成的全局唯一单据号" },
           "title": { "type": "string", "minLength": 1, "maxLength": 100 },
           "summary": { "type": "string", "minLength": 1, "description": "markdown 摘要，emoo sanitize 后渲染" },
-          "ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 604800 },
+          "ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 2678400 },
           "supersedes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
           "group_id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "非空白批次标识。同一会话同一 Agent 连续发送相同组号的卡合并展示。每张卡仍须独立 approval_id，分别决策与回调。" },
           "layout": { "$ref": "#/components/schemas/ApprovalLayout" },
