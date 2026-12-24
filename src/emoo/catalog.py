@@ -133,6 +133,15 @@ _METHODS = {
     "getWorkspace": ["workspace.get"],
     "getSsoAppBinding": ["sso_apps.get"],
     "provisionSsoApp": ["sso_apps.provision"],
+    "getWecomStatus": ["wecom.status"],
+    "resolveWecomMembers": ["wecom.resolve_members"],
+    "listWecomDepartments": ["wecom.list_departments"],
+    "listWecomMembers": ["wecom.list_members"],
+    "createWecomGroupChat": ["wecom.create_group_chat"],
+    "getWecomGroupChat": ["wecom.get_group_chat"],
+    "updateWecomGroupChat": ["wecom.update_group_chat"],
+    "clearWecomGroupChatMembers": ["wecom.clear_group_chat_members"],
+    "sendWecomGroupChatMessage": ["wecom.send_message"],
 }
 
 

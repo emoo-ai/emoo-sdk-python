@@ -213,6 +213,7 @@ print(receipt["updated_count"])
 | Base | kb_tables、kb_columns、kb_table_records、kb_table_permissions |
 | 消息和工作项 | messages、todos、work_items |
 | 智能体、对话、快捷方式 | agents、chats、shortcuts |
+| 企业微信群 | wecom |
 
 需要全部字段时，使用 `python -m emoo schema listRecords` 查看单个操作的请求、响应和对应的 `python_methods`。也可按 operationId 调用。普通接口返回解包后的 data，传参保留服务端字段名。令牌由 SDK 管理。流式对话使用 `chats.stream_message`，提前停止消费时用 `contextlib.aclosing` 关闭流。生成文件下载返回包含内容和文件名的对象。
 
@@ -243,6 +244,32 @@ await nav.update(item.id, url="https://example.com/purchase/v2")
 - `icon_color` 使用 12 种预设色之一，详见 `emoo.app_navigation.IconColor`。创建时省略使用默认灰色，更新时省略保留原色，传 `"default"` 恢复灰色。旧平台未返回颜色时，`item.icon_color` 为 `None`，请核实平台版本和实际配置。
 - 设置 `visible_to_all=False` 时，至少指定一个成员（`user_open_ids`）或角色（`ws_group_ids`）。两个列表分别整体替换。改回 `visible_to_all=True` 时会清空两者。
 - 用 `list()` 查看全部入口，`get(item_id)` 查询详情，`delete(item_id)` 删除入口。`reorder(ids)` 需要按新顺序提交全部 ID，包括已停用的入口。
+
+### 企业微信群
+
+需要目标部署支持 `/open-api/v1/wecom`，旧版会返回 HTTP 404。工作区须已接入企业微信自建应用，应用的可见范围为全公司。后台任务可直接用 OAuth 客户端调用，无需指定用户。使用 API Key 时，绑定的成员须是工作区管理员或拥有者。
+
+```python
+status = await api.wecom.status()
+if not status.group_chat.available:
+    raise RuntimeError(status.group_chat.message)  # 说明可直接显示给用户
+
+chat = await api.wecom.create_group_chat(
+    external_key="erp:prod:project:42:1", name="华东仓改造",
+    owner_open_id=manager_open_id,
+    members={"open_ids": member_open_ids, "wecom_department_ids": [12]},
+)
+await api.wecom.send_message(
+    chat.group_key, message_key="project:42:started", message_type="textcard",
+    textcard={"title": "项目已启动", "description": "计划 3 月 1 日完成", "url": "https://example.com/projects/42"},
+)
+```
+
+- `external_key` 由调用方起，区分大小写。同一个键再次建群会返回原来的群，`created` 为 `False`。请带上项目和环境，避免测试环境的消息发进正式群。
+- 成员可混用 EMOO 成员、EMOO 角色、企业微信账号和部门。进不了群的人不影响其他人，原因在 `chat.skipped` 中逐项返回。群里只能是企业内部成员，不支持外部联系人。
+- `message_key` 用于防重，24 小时内同一个群只发一次。返回 `status` 为 `unknown` 时不确定群里有没有收到，不要自动重发。
+- `textcard` 有跳转按钮但不能 @，`text` 可以 @ 指定的人和所有人，`markdown` 只能 @ 指定的人。
+- 企业微信没有解散群的接口。`clear_group_chat_members(group_key, keep_owner=False)` 会移出所有人，效果等于解散。以后可能要加回来的，先用 `get_group_chat` 存下成员。
 
 ### 通讯录成员和角色
 
@@ -324,7 +351,7 @@ page = await user.chats.query_approval_options(
 
 ## 接口范围
 
-随包契约对应 122 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
+随包契约对应 131 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
 
 支持工作区 SSO 自动开通的部署可在服务端通过 `api.sso_apps` 生成管理员确认链接、开通应用及查询绑定。需要独立 OAuth 应用身份，详见[开通流程](https://github.com/emoo-ai/emoo-sdk-python/blob/main/docs/sso.md#开通工作区-sso-应用)。
 

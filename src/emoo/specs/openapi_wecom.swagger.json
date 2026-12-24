@@ -1,0 +1,1276 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "emoo 企业微信群聊 OpenAPI",
+    "version": "1.0.0",
+    "description": "用工作区接入的企业微信自建应用建群、改群、清空成员、往群里发消息，以及查人、查部门树。OAuth 应用用服务身份调用，不需要 Emoo-User-Id；API Key 要求绑定的人是工作区管理员或所有者。对外用 open_id 标识人，只有从企微部门树里直接选的人才用 wecom_userid。时间为 UTC。建群要求应用可见范围是全公司（根部门），查人和部门树不要求。群只能是内部群。",
+    "contact": {
+      "name": "emoo",
+      "url": "https://open.emooai.com"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8000/open-api/v1",
+      "description": "本地开发"
+    },
+    {
+      "url": "https://app.emooai.com/open-api/v1",
+      "description": "SaaS 生产"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Access Token 或 API Key（emoo_ 开头），格式：Bearer <token>"
+      }
+    },
+    "schemas": {
+      "MemberSpec": {
+        "type": "object",
+        "description": "成员写法：四项可以混用，至少填一项。同一个人只算一次",
+        "properties": {
+          "open_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "emoo 成员的 open_id，由 emooSearch 按「成员绑定」查出企微账号"
+          },
+          "ws_group_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "emoo 角色的编号（通讯录接口的 ws_group_id）。调用时展开成角色里当时启用的成员，之后加进角色的人不会自动进群"
+          },
+          "wecom_userids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "企微账号。只用于从企微部门树里直接选的人；无效的由企微核对后放进 skipped"
+          },
+          "wecom_department_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "企微部门编号，含下级。调用时展开成当时的成员，之后新入职的人不会自动进群"
+          }
+        }
+      },
+      "Skipped": {
+        "type": "object",
+        "description": "没处理成功的人：不影响其他人",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "调用方传的是哪种写法；角色展开出来的人记为 open_id，部门展开出来的人记为 wecom_userid",
+            "enum": [
+              "open_id",
+              "ws_group_id",
+              "wecom_userid",
+              "wecom_department_id"
+            ]
+          },
+          "id": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "调用方传的值；角色、部门为整数"
+          },
+          "name": {
+            "type": "string",
+            "description": "姓名或部门名，取不到为 null；角色为 null",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "description": "not_in_workspace 工作区里没有这个人或角色；disabled emoo 账号已停用；unbound 没有绑定企业微信；out_of_range 企微账号不在应用可见范围或已离职；department_unreachable 部门已删除或不在可见范围；not_in_group 只用于 @，这个人不在群里",
+            "enum": [
+              "not_in_workspace",
+              "disabled",
+              "unbound",
+              "out_of_range",
+              "department_unreachable",
+              "not_in_group"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "name",
+          "reason"
+        ]
+      },
+      "Availability": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "能不能用"
+          },
+          "reason": {
+            "type": "string",
+            "description": "不能用的原因，能用时为 null。visible_range_not_all 只影响 group_chat",
+            "nullable": true,
+            "enum": [
+              "not_enabled",
+              "not_configured",
+              "ip_not_trusted",
+              "invalid_credential",
+              "no_agent",
+              "multiple_agents",
+              "agent_disabled",
+              "network_error",
+              "error",
+              "visible_range_not_all",
+              null
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "按请求头 language（zh-hans / en）返回的说明，可以直接显示给用户；能用时为 null",
+            "nullable": true
+          }
+        },
+        "required": [
+          "available",
+          "reason",
+          "message"
+        ]
+      },
+      "WecomStatus": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "企业微信自建应用名称",
+            "nullable": true
+          },
+          "directory": {
+            "$ref": "#/components/schemas/Availability",
+            "description": "人员解析和部门树"
+          },
+          "group_chat": {
+            "$ref": "#/components/schemas/Availability",
+            "description": "建群和群操作"
+          },
+          "checked_at": {
+            "type": "string",
+            "description": "最近一次「检查配置」的时间（UTC）",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "app_name",
+          "directory",
+          "group_chat",
+          "checked_at"
+        ]
+      },
+      "ResolveMembersRequest": {
+        "type": "object",
+        "properties": {
+          "open_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "1～100 个，重复的自动去重",
+            "minItems": 1,
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "open_ids"
+        ]
+      },
+      "ResolvedMember": {
+        "type": "object",
+        "properties": {
+          "open_id": {
+            "type": "string",
+            "description": "请求里的 open_id"
+          },
+          "name": {
+            "type": "string",
+            "description": "姓名；工作区里没有这个人时为 null",
+            "nullable": true
+          },
+          "reachable": {
+            "type": "boolean",
+            "description": "能不能收到企微消息、能不能进群"
+          },
+          "reason": {
+            "type": "string",
+            "description": "不能时的原因，与 Skipped.reason 相同",
+            "nullable": true
+          }
+        },
+        "required": [
+          "open_id",
+          "name",
+          "reachable",
+          "reason"
+        ]
+      },
+      "Department": {
+        "type": "object",
+        "properties": {
+          "department_id": {
+            "type": "integer",
+            "description": "企微部门编号"
+          },
+          "name": {
+            "type": "string",
+            "description": "部门名。应用没有读取名称的权限时为 null，显示部门编号",
+            "nullable": true
+          },
+          "parent_id": {
+            "type": "integer",
+            "description": "上级部门编号，根部门为 0",
+            "nullable": true
+          },
+          "order": {
+            "type": "integer",
+            "description": "企微的次序值，大的排前面",
+            "nullable": true
+          },
+          "member_count": {
+            "type": "integer",
+            "description": "人数，含下级、已去重"
+          }
+        },
+        "required": [
+          "department_id",
+          "name",
+          "parent_id",
+          "order",
+          "member_count"
+        ]
+      },
+      "DepartmentTree": {
+        "type": "object",
+        "properties": {
+          "departments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Department"
+            },
+            "description": "平铺返回，调用方按 parent_id 组成树。只含应用可见范围内的部门"
+          },
+          "ungrouped_count": {
+            "type": "integer",
+            "description": "没归到任何部门的人数"
+          },
+          "synced_at": {
+            "type": "string",
+            "description": "最近一次名单同步的时间（UTC）。数据每天同步一次",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "departments",
+          "ungrouped_count",
+          "synced_at"
+        ]
+      },
+      "WecomMember": {
+        "type": "object",
+        "properties": {
+          "wecom_userid": {
+            "type": "string",
+            "description": "企微账号"
+          },
+          "name": {
+            "type": "string",
+            "description": "姓名"
+          },
+          "department_paths": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": ""
+            },
+            "description": "每个所在部门从根部门往下的名称"
+          },
+          "open_id": {
+            "type": "string",
+            "description": "绑定的 emoo 成员。为空说明没绑定，仍然可以拉进群；有 open_id 的优先保存 open_id",
+            "nullable": true
+          }
+        },
+        "required": [
+          "wecom_userid",
+          "name",
+          "department_paths",
+          "open_id"
+        ]
+      },
+      "WecomMemberPage": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "current_page": {
+            "type": "integer"
+          },
+          "total_pages": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WecomMember"
+            },
+            "description": "不返回手机号和邮箱"
+          }
+        },
+        "required": [
+          "total",
+          "page_size",
+          "current_page",
+          "total_pages",
+          "results"
+        ]
+      },
+      "CreateGroupChatRequest": {
+        "type": "object",
+        "properties": {
+          "external_key": {
+            "type": "string",
+            "description": "工作区内唯一，≤128 字符。建议 {项目}:{环境}:{业务类型}:{业务 id}:{第几个群}：要带项目和环境，否则可能拿到别的台账或测试环境的群。原群解散后要重建，把最后一段加 1，不能复用",
+            "maxLength": 128
+          },
+          "name": {
+            "type": "string",
+            "description": "群名，≤50 个字，超出返回 4015（data.reason=name_too_long），不截断"
+          },
+          "owner_open_id": {
+            "type": "string",
+            "description": "群主（与 owner_wecom_userid 二选一），自动算作成员"
+          },
+          "owner_wecom_userid": {
+            "type": "string",
+            "description": "群主的企微账号（与 owner_open_id 二选一）"
+          },
+          "members": {
+            "$ref": "#/components/schemas/MemberSpec",
+            "description": "去重后连同群主 2～2000 人"
+          }
+        },
+        "required": [
+          "external_key",
+          "name",
+          "members"
+        ]
+      },
+      "GroupChatCreated": {
+        "type": "object",
+        "properties": {
+          "group_key": {
+            "type": "string",
+            "description": "群的标识，32 位十六进制"
+          },
+          "external_key": {
+            "type": "string"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "false 表示这个 external_key 已经建过群，返回的是原来的群，没改群名和成员"
+          },
+          "name": {
+            "type": "string"
+          },
+          "member_count": {
+            "type": "integer",
+            "description": "群里现在的人数，含群主"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skipped"
+            },
+            "description": "没进群的人；created=false 时为空"
+          }
+        },
+        "required": [
+          "group_key",
+          "external_key",
+          "created",
+          "name",
+          "member_count",
+          "skipped"
+        ]
+      },
+      "GroupMember": {
+        "type": "object",
+        "properties": {
+          "wecom_userid": {
+            "type": "string"
+          },
+          "open_id": {
+            "type": "string",
+            "description": "绑定的 emoo 成员，没绑定为 null",
+            "nullable": true
+          },
+          "name": {
+            "type": "string",
+            "description": "姓名，名单里没有时为企微账号"
+          }
+        },
+        "required": [
+          "wecom_userid",
+          "open_id",
+          "name"
+        ]
+      },
+      "GroupChat": {
+        "type": "object",
+        "properties": {
+          "group_key": {
+            "type": "string"
+          },
+          "external_key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "unavailable 表示企微里已经找不到这个群（已解散，或接入配置换了应用、企业），此时 owner、members 为空",
+            "enum": [
+              "active",
+              "unavailable"
+            ]
+          },
+          "owner": {
+            "$ref": "#/components/schemas/GroupMember",
+            "nullable": true
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupMember"
+            },
+            "description": "含群主，包括员工在客户端里自己拉进来的人"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "建群时间（UTC）",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "group_key",
+          "external_key",
+          "name",
+          "status",
+          "owner",
+          "members",
+          "created_at"
+        ]
+      },
+      "UpdateGroupChatRequest": {
+        "type": "object",
+        "description": "各字段都可选，至少一项。只有增减，没有「把成员设成这份名单」",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "新群名，≤50 个字"
+          },
+          "owner_open_id": {
+            "type": "string",
+            "description": "新群主（与 owner_wecom_userid 二选一）。不在群里时自动先加进来"
+          },
+          "owner_wecom_userid": {
+            "type": "string",
+            "description": "新群主的企微账号"
+          },
+          "add_members": {
+            "$ref": "#/components/schemas/MemberSpec"
+          },
+          "remove_members": {
+            "$ref": "#/components/schemas/MemberSpec"
+          }
+        }
+      },
+      "GroupChatUpdated": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "member_count": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skipped"
+            },
+            "description": "没加进去、没移出的人"
+          }
+        },
+        "required": [
+          "name",
+          "member_count",
+          "skipped"
+        ]
+      },
+      "ClearMembersRequest": {
+        "type": "object",
+        "properties": {
+          "keep_owner": {
+            "type": "boolean",
+            "description": "true（默认）只剩群主；false 群主也移出，群里没有人了，效果等于解散",
+            "default": true
+          }
+        }
+      },
+      "ClearMembersResult": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "$ref": "#/components/schemas/MemberSpec",
+            "description": "被移出的人，就是成员写法：保存下来，重开时原样传给修改接口的 add_members；群主也被移出过的，同时传 owner_open_id。两项都为空说明没移出任何人，不用加回"
+          },
+          "remaining_count": {
+            "type": "integer",
+            "description": "群里剩下的人数"
+          }
+        },
+        "required": [
+          "removed",
+          "remaining_count"
+        ]
+      },
+      "Textcard": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "标题，≤128 字节（UTF-8）"
+          },
+          "description": {
+            "type": "string",
+            "description": "说明，≤512 字节（UTF-8）"
+          },
+          "url": {
+            "type": "string",
+            "description": "点击跳转的链接，http 或 https"
+          },
+          "button_text": {
+            "type": "string",
+            "description": "按钮文字，≤4 个字，默认「详情」"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "url"
+        ]
+      },
+      "SendMessageRequest": {
+        "type": "object",
+        "description": "按钮和 @ 不能同时有，这是企微的限制",
+        "properties": {
+          "message_key": {
+            "type": "string",
+            "description": "≤128 字符。24 小时内同一个群、同一个 key 只发一次",
+            "maxLength": 128
+          },
+          "message_type": {
+            "type": "string",
+            "description": "textcard 带跳转按钮，不支持 @；text 支持 @ 指定的人和 @ 所有人；markdown 支持 @ 指定的人（企微 5.0.6 及以上），不支持 @ 所有人",
+            "enum": [
+              "textcard",
+              "text",
+              "markdown"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "description": "text、markdown 的正文，≤2048 字节（UTF-8）。markdown 带 @ 时，@ 写在正文末尾，一起算进长度"
+          },
+          "textcard": {
+            "$ref": "#/components/schemas/Textcard"
+          },
+          "mention_all": {
+            "type": "boolean",
+            "description": "@ 所有人，只用于 text",
+            "default": false
+          },
+          "mention_open_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "@ 指定的人，只用于 text、markdown。没绑定或不在群里的人放进 skipped，消息照发。可以和 mention_wecom_userids 一起用"
+          },
+          "mention_wecom_userids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "@ 指定的企微账号，用于群里没绑定 emoo 的人，只用于 text、markdown。不在群里的人放进 skipped，消息照发"
+          }
+        },
+        "required": [
+          "message_key",
+          "message_type"
+        ]
+      },
+      "MessageResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "sent 企微已接收；unknown 请求发出后超时，不确定群里有没有收到：不要自动重发，由人确认后换一个 message_key 再发",
+            "enum": [
+              "sent",
+              "unknown"
+            ]
+          },
+          "duplicate": {
+            "type": "boolean",
+            "description": "true 表示这个 message_key 发过（或正在发），返回的是上次的结果，这次没有再发"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skipped"
+            },
+            "description": "没 @ 到的人"
+          }
+        },
+        "required": [
+          "status",
+          "duplicate",
+          "skipped"
+        ]
+      },
+      "WecomStatusResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "$ref": "#/components/schemas/WecomStatus"
+          }
+        }
+      },
+      "DepartmentTreeResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "$ref": "#/components/schemas/DepartmentTree"
+          }
+        }
+      },
+      "WecomMemberPageResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "$ref": "#/components/schemas/WecomMemberPage"
+          }
+        }
+      },
+      "GroupChatCreatedResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "$ref": "#/components/schemas/GroupChatCreated"
+          }
+        }
+      },
+      "GroupChatResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "$ref": "#/components/schemas/GroupChat"
+          }
+        }
+      },
+      "GroupChatUpdatedResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "$ref": "#/components/schemas/GroupChatUpdated"
+          }
+        }
+      },
+      "ClearMembersResultResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ClearMembersResult"
+          }
+        }
+      },
+      "MessageResultResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MessageResult"
+          }
+        }
+      },
+      "ResolveMembersResponse": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "example": 200
+          },
+          "message": {
+            "type": "string",
+            "example": "success"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedMember"
+            },
+            "description": "按请求顺序返回全部"
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "企业微信群聊",
+      "description": "群聊底座：不认识项目、节点这类业务概念，结束语、改名、移人等收尾动作由调用方依次调接口完成"
+    }
+  ],
+  "paths": {
+    "/wecom/status": {
+      "get": {
+        "tags": [
+          "企业微信群聊"
+        ],
+        "operationId": "getWecomStatus",
+        "summary": "能不能用、为什么不能用",
+        "description": "结果来自最近一次「检查配置」，不实时查企微；管理员改了可见范围后要在接入配置页再检查一次。可见范围只有部分部门时 directory 可用、group_chat 不可用。总是 code=200，不可用不算错误。旧版本 emoo 没有这组接口，会返回 HTTP 404，请按「当前 emoo 版本不支持」处理。",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WecomStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数结构不对（code=400，data.field_errors）"
+          },
+          "401": {
+            "description": "认证失败"
+          },
+          "403": {
+            "description": "API Key 绑定的人不是工作区管理员或所有者"
+          },
+          "429": {
+            "description": "超过每分钟请求额度（4154）"
+          }
+        }
+      }
+    },
+    "/wecom/members/resolve": {
+      "post": {
+        "tags": [
+          "企业微信群聊"
+        ],
+        "operationId": "resolveWecomMembers",
+        "summary": "一批 emoo 的人能不能收到企微消息",
+        "description": "按请求顺序返回全部。不返回企微账号，调用方不需要存它。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveMembersRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能的业务错误码：\n- 4269 wecom_not_available：应用不可用或可见范围不够，data 为 reason、message，与 /status 相同",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveMembersResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数结构不对（code=400，data.field_errors）"
+          },
+          "401": {
+            "description": "认证失败"
+          },
+          "403": {
+            "description": "API Key 绑定的人不是工作区管理员或所有者"
+          },
+          "429": {
+            "description": "超过每分钟请求额度（4154）"
+          }
+        }
+      }
+    },
+    "/wecom/departments": {
+      "get": {
+        "tags": [
+          "企业微信群聊"
+        ],
+        "operationId": "listWecomDepartments",
+        "summary": "部门树",
+        "description": "数据来自每天一次的名单同步。",
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能的业务错误码：\n- 4269 wecom_not_available：应用不可用或可见范围不够，data 为 reason、message，与 /status 相同",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentTreeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数结构不对（code=400，data.field_errors）"
+          },
+          "401": {
+            "description": "认证失败"
+          },
+          "403": {
+            "description": "API Key 绑定的人不是工作区管理员或所有者"
+          },
+          "429": {
+            "description": "超过每分钟请求额度（4154）"
+          }
+        }
+      }
+    },
+    "/wecom/members": {
+      "get": {
+        "tags": [
+          "企业微信群聊"
+        ],
+        "operationId": "listWecomMembers",
+        "summary": "部门里的人、按姓名搜",
+        "description": "数据来自每天一次的名单同步。",
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "含下级。传 0 查没归到任何部门的人"
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "按姓名模糊搜"
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "minimum": 1,
+              "maximum": 200
+            }
+          },
+          {
+            "name": "current_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能的业务错误码：\n- 4269 wecom_not_available：应用不可用或可见范围不够，data 为 reason、message，与 /status 相同",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WecomMemberPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数结构不对（code=400，data.field_errors）"
+          },
+          "401": {
+            "description": "认证失败"
+          },
+          "403": {
+            "description": "API Key 绑定的人不是工作区管理员或所有者"
+          },
+          "429": {
+            "description": "超过每分钟请求额度（4154）"
+          }
+        }
+      }
+    },
+    "/wecom/group-chats": {
+      "post": {
+        "tags": [
+          "企业微信群聊"
+        ],
+        "operationId": "createWecomGroupChat",
+        "summary": "建群",
+        "description": "重复调用不会多建群：同一个 external_key（区分大小写）再次调用返回原来的群（created=false），不改群名和成员，超时后直接重试即可。用已解散的群的 external_key 再调返回 4273。群主进不了群（4270）或能进群的不足 2 人（4271）时不建群。官方说明旧版客户端里没发过消息的群可能不显示，建完请马上发一条消息。每企业每天最多建 1000 个群。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupChatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能的业务错误码：\n- 4015 invalid_params：data.reason 为 name_too_long（max_length）、content_too_long（field、max_bytes 或 max_length）、too_many_members（max_count）、owner_cannot_be_removed\n- 4269 wecom_not_available：应用不可用或可见范围不够，data 为 reason、message，与 /status 相同\n- 4270 wecom_group_owner_invalid：群主进不了群，data.reason 与 Skipped.reason 相同\n- 4271 wecom_group_members_not_enough：能进群的不足 2 人，data 为 valid_count、skipped\n- 4273 wecom_group_unavailable：群已在客户端解散，或接入配置换了应用、企业，data.reason 为 dissolved / app_changed\n- 4274 wecom_api_error：企微返回了其他错误，data 为 reason（rate_limited / network / other）、retryable、errcode、errmsg。retryable=true 的退避重试，其余停下来把原因显示给人",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupChatCreatedResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数结构不对（code=400，data.field_errors）"
+          },
+          "401": {
+            "description": "认证失败"
+          },
+          "403": {
+            "description": "API Key 绑定的人不是工作区管理员或所有者"
+          },
+          "429": {
+            "description": "超过每分钟请求额度（4154）"
+          }
+        }
+      }
+    },
+    "/wecom/group-chats/{group_key}": {
+      "get": {
+        "tags": [
+          "企业微信群聊"
+        ],
+        "operationId": "getWecomGroupChat",
+        "summary": "群的当前情况",
+        "description": "实时查企微。面板打开时用，不要拿来轮询。",
+        "parameters": [
+          {
+            "name": "group_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "建群时返回的 group_key"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能的业务错误码：\n- 4269 wecom_not_available：应用不可用或可见范围不够，data 为 reason、message，与 /status 相同\n- 4272 wecom_group_not_found：工作区里没有这个 group_key\n- 4274 wecom_api_error：企微返回了其他错误，data 为 reason（rate_limited / network / other）、retryable、errcode、errmsg。retryable=true 的退避重试，其余停下来把原因显示给人",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupChatResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数结构不对（code=400，data.field_errors）"
+          },
+          "401": {
+            "description": "认证失败"
+          },
+          "403": {
+            "description": "API Key 绑定的人不是工作区管理员或所有者"
+          },
+          "429": {
+            "description": "超过每分钟请求额度（4154）"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "企业微信群聊"
+        ],
+        "operationId": "updateWecomGroupChat",
+        "summary": "改名、换群主、加人、移人",
+        "description": "先取群里当前的人再算差：已经在群里的不重复加，不在群里的不报错，可以放心重试。新群主不在群里时自动先加进来。移出现任群主必须同时指定新群主，否则 4015（data.reason=owner_cannot_be_removed）。每企业每小时最多改 1000 次。",
+        "parameters": [
+          {
+            "name": "group_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "建群时返回的 group_key"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGroupChatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能的业务错误码：\n- 4015 invalid_params：data.reason 为 name_too_long（max_length）、content_too_long（field、max_bytes 或 max_length）、too_many_members（max_count）、owner_cannot_be_removed\n- 4269 wecom_not_available：应用不可用或可见范围不够，data 为 reason、message，与 /status 相同\n- 4272 wecom_group_not_found：工作区里没有这个 group_key\n- 4273 wecom_group_unavailable：群已在客户端解散，或接入配置换了应用、企业，data.reason 为 dissolved / app_changed\n- 4274 wecom_api_error：企微返回了其他错误，data 为 reason（rate_limited / network / other）、retryable、errcode、errmsg。retryable=true 的退避重试，其余停下来把原因显示给人\n- 4270 wecom_group_owner_invalid：群主进不了群，data.reason 与 Skipped.reason 相同",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupChatUpdatedResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数结构不对（code=400，data.field_errors）"
+          },
+          "401": {
+            "description": "认证失败"
+          },
+          "403": {
+            "description": "API Key 绑定的人不是工作区管理员或所有者"
+          },
+          "429": {
+            "description": "超过每分钟请求额度（4154）"
+          }
+        }
+      }
+    },
+    "/wecom/group-chats/{group_key}/clear-members": {
+      "post": {
+        "tags": [
+          "企业微信群聊"
+        ],
+        "operationId": "clearWecomGroupChatMembers",
+        "summary": "移出群主以外的人，或移出所有人（等于解散）",
+        "description": "客户端里自己加进来的人也会移出。往空群发消息企微照样返回成功，但没有人收到，清空后要由调用方自己停止推送。以后可能要把人加回来的，清空前先查一次群、存下 members：这一步超时或中途失败时，已经移出的人不会再出现在返回里。",
+        "parameters": [
+          {
+            "name": "group_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "建群时返回的 group_key"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearMembersRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能的业务错误码：\n- 4269 wecom_not_available：应用不可用或可见范围不够，data 为 reason、message，与 /status 相同\n- 4272 wecom_group_not_found：工作区里没有这个 group_key\n- 4273 wecom_group_unavailable：群已在客户端解散，或接入配置换了应用、企业，data.reason 为 dissolved / app_changed\n- 4274 wecom_api_error：企微返回了其他错误，data 为 reason（rate_limited / network / other）、retryable、errcode、errmsg。retryable=true 的退避重试，其余停下来把原因显示给人",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClearMembersResultResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数结构不对（code=400，data.field_errors）"
+          },
+          "401": {
+            "description": "认证失败"
+          },
+          "403": {
+            "description": "API Key 绑定的人不是工作区管理员或所有者"
+          },
+          "429": {
+            "description": "超过每分钟请求额度（4154）"
+          }
+        }
+      }
+    },
+    "/wecom/group-chats/{group_key}/messages": {
+      "post": {
+        "tags": [
+          "企业微信群聊"
+        ],
+        "operationId": "sendWecomGroupChatMessage",
+        "summary": "往群里发一条消息",
+        "description": "24 小时内同一个群、同一个 message_key 只发一次，再次调用返回上次的结果（duplicate=true）。超长返回 4015，不截断。每人每分钟最多收同一应用的群消息 200 条、每天 1 万条，超过会被企微丢弃且接口不报错。",
+        "parameters": [
+          {
+            "name": "group_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "建群时返回的 group_key"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功（code=200）或业务错误。可能的业务错误码：\n- 4015 invalid_params：data.reason 为 name_too_long（max_length）、content_too_long（field、max_bytes 或 max_length）、too_many_members（max_count）、owner_cannot_be_removed\n- 4269 wecom_not_available：应用不可用或可见范围不够，data 为 reason、message，与 /status 相同\n- 4272 wecom_group_not_found：工作区里没有这个 group_key\n- 4273 wecom_group_unavailable：群已在客户端解散，或接入配置换了应用、企业，data.reason 为 dissolved / app_changed\n- 4274 wecom_api_error：企微返回了其他错误，data 为 reason（rate_limited / network / other）、retryable、errcode、errmsg。retryable=true 的退避重试，其余停下来把原因显示给人",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResultResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数结构不对（code=400，data.field_errors）"
+          },
+          "401": {
+            "description": "认证失败"
+          },
+          "403": {
+            "description": "API Key 绑定的人不是工作区管理员或所有者"
+          },
+          "429": {
+            "description": "超过每分钟请求额度（4154）"
+          }
+        }
+      }
+    }
+  }
+}
