@@ -237,7 +237,7 @@ def test_typed_models_keep_documented_fields():
 
     modules = ("agents", "app_navigation", "apps", "chats", "contacts", "kb_docs", "kb_files", "kb_folders",
                "kb_tables", "kb_table_permissions", "kb_table_records", "messages", "search",
-               "shortcuts", "work_items", "workspace")
+               "shortcuts", "wecom", "work_items", "workspace")
     models = {}
     for module in modules:
         for key, cls in vars(import_module(f"emoo.{module}.types")).items():

@@ -131,7 +131,7 @@ class Session:
             "/open-api/v1/sso/app",
             "/open-api/v1/chat/agent-messages", "/open-api/v1/workspace", "/open-api/v1/message", "/open-api/v1/message/batch",
             "/open-api/v1/message/status", "/open-api/v1/message/status/query",
-        }:
+        } and not path.startswith("/open-api/v1/wecom/"):
             raise ValueError("此接口需要用户身份，请使用 as_user(open_id)")
         headers = {"Emoo-User-Id": user} if user else {}
         return await self._send(method, path, headers, stream=stream, params=params, json=json, timeout=timeout)

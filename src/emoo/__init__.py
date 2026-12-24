@@ -23,6 +23,7 @@ from .search import SearchAPI
 from .shortcuts import ShortcutsAPI
 from .sso_apps import SsoAppsAPI
 from .tasks import Knowledge, Todos
+from .wecom import WecomAPI
 from .work_items import WorkItemsAPI
 from .workspace import WorkspaceAPI
 
@@ -61,6 +62,7 @@ class OpenAPI:
         self.app_navigation = AppNavigationAPI(self._request)
         self.agents = AgentsAPI(self._request)
         self.shortcuts = ShortcutsAPI(self._request)
+        self.wecom = WecomAPI(self._request)
         self.chats = ChatsAPI(self._request, self._request_stream)
         self.knowledge = Knowledge(self.kb_files, self.kb_docs)
         self.todos = Todos(self.messages, self._request)
