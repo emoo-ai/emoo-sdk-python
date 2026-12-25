@@ -74,7 +74,7 @@
             "items": { "type": "string" },
             "description": "关联文件 file_key 列表，最多 10 个"
           },
-          "ws_agent_key": { "type": "string", "nullable": true, "description": "Agent 标识" },
+          "ws_agent_key": { "type": "string", "nullable": true, "description": "本轮由哪个智能体回答。每轮单独生效：不传、传 null 或空字符串时由默认助手回答，不会自动转给其他智能体，也不沿用上一轮指定的智能体。" },
           "stream": { "type": "boolean", "nullable": true, "description": "是否流式返回（默认 false）" },
           "web_search": { "type": "boolean", "nullable": true, "description": "本轮是否联网搜索：true 允许并明确告知模型可用网页资料，false 禁止，不传（默认）沿用现状由模型按问题判断。工作区或平台未启用联网搜索、或本轮由第三方智能体接管时，传值会被拒绝；会话里用户说过「不要联网」这类持续指令时，该指令仍然优先。" }
         },
@@ -513,7 +513,7 @@
     "/chat/messages": {
       "post": {        "tags": ["对话能力"],
         "summary": "发送对话消息",
-        "description": "发送用户问题，返回 AI 回答。支持两种返回模式：\n\n- `stream=false`（默认）：HTTP 一次性返回 `{chat_id, complete_response, message_id}`\n- `stream=true`：返回 SSE 流，事件类型 `status` / `message_id` / `token` / `done` / `error`\n\n- `chat_id` 不传则自动创建新对话。\n- `file_list` 最多 10 个 file_key。\n- `ws_agent_key` 不存在或不属于当前 OAuth Client 工作区 → 4092 invalid_open_api_ws_agent_key。\n- `web_search` 控制本轮联网：`true` 允许、`false` 禁止、不传沿用现状。工作区或平台总开关未启用联网搜索时传 `true` → 4015 invalid_params（data.reason=web_search_not_enabled）；本轮由第三方智能体（非内置助手）接管时，传 `true` 或 `false` 都 → 4015（data.reason=web_search_unsupported_by_agent），因为那一轮不由我们决定联网与否。",
+        "description": "发送用户问题，返回 AI 回答。支持两种返回模式：\n\n- `stream=false`（默认）：HTTP 一次性返回 `{chat_id, complete_response, message_id}`\n- `stream=true`：返回 SSE 流，事件类型 `status` / `message_id` / `token` / `done` / `error`\n\n- `chat_id` 不传则自动创建新对话。\n- `file_list` 最多 10 个 file_key。\n- `ws_agent_key` 指定本轮由哪个智能体回答，每轮单独生效；不传则由默认助手回答，不会自动转给其他智能体，需要连续由同一智能体回答时每轮都要传。不存在或不属于当前 OAuth Client 工作区 → 4092 invalid_open_api_ws_agent_key。\n- `web_search` 控制本轮联网：`true` 允许、`false` 禁止、不传沿用现状。工作区或平台总开关未启用联网搜索时传 `true` → 4015 invalid_params（data.reason=web_search_not_enabled）；`ws_agent_key` 指定的是第三方智能体时，传 `true` 或 `false` 都 → 4015（data.reason=web_search_unsupported_by_agent），因为那一轮不由我们决定联网与否。",
         "operationId": "addChatMessage",
         "requestBody": {
           "required": true,

@@ -443,6 +443,8 @@ class ChatsAPI:
 
         `query` 必填非空；`chat_id` 不传则后端创建新对话；
         `file_list` 最多 10 个 file_key（由后端校验）。
+        `ws_agent_key` 指定本轮由哪个智能体回答，每轮单独生效，不沿用上一轮；
+        不传由默认助手回答。旧版 EMOO 不传时可能自动转给其他智能体。
         `web_search` 决定本轮联网（见 `_build_message_body`），不传沿用现状。
 
         错误码：4044 chat_message_query_required；4084；4092
@@ -478,6 +480,8 @@ class ChatsAPI:
                 print(event.data, end="")
             elif event.event == "error":
                 ...
+
+        `ws_agent_key` 的规则与 `send_message` 相同：每轮单独生效，不传由默认助手回答。
 
         事件类型：`status` / `message_id` / `token` / `done` / `error`。
         支持显式 `event:` 和 emoo 的 `data: {"token": "..."}` 单键 JSON。
