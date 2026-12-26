@@ -4,6 +4,6 @@ re-export DTO 和 API class；`ShortcutsAPI` 挂在 `Emoo.shortcuts`。
 """
 
 from .client import ShortcutsAPI
-from .types import Shortcut
+from .types import Shortcut, ShortcutOpenMode
 
-__all__ = ["ShortcutsAPI", "Shortcut"]
+__all__ = ["ShortcutsAPI", "Shortcut", "ShortcutOpenMode"]

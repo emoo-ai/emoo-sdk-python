@@ -233,7 +233,7 @@
         },
         "responses": {
           "200": {
-            "description": "成功（code=200）或业务错误（HTTP 仍 200）。可能错误码：\n- 4035 file_too_large（FILE 字段的 file_key 对应文件超过 100 MB，data.file_keys 带出 key）\n- 4041 file_not_found（FILE 字段的 file_key 不是当前工作区已 confirm 登记的文件，data.file_keys 带出 key）\n- 4084 invalid_open_api_user_id\n- 4133 base_table_not_found\n- 4142 base_record_field_invalid（fields 含未知 column）\n- 4199 base_ws_app_not_found\n- 4200 base_record_select_value_invalid（SELECT 字段值不在 options）\n- 4210 base_open_id_invalid（USER 字段 open_id 无效）\n- 4213 base_record_key_invalid（REFERENCE 字段 record_key 不存在）",
+            "description": "成功（code=200）或业务错误（HTTP 仍 200）。可能错误码：\n- 4035 file_too_large（FILE 字段的 file_key 对应文件超过 100 MB，data.file_keys 带出 key）\n- 4041 file_not_found（FILE 字段的 file_key 不是当前工作区已 confirm 登记的文件，data.file_keys 带出 key）\n- 4042 permission_denied（FILE 字段新挂上的 file_key 已被知识库文档用着，而用户看不到那份文档，data.file_keys 带出 key；格子里原有的文件不受影响）\n- 4084 invalid_open_api_user_id\n- 4133 base_table_not_found\n- 4142 base_record_field_invalid（fields 含未知 column）\n- 4199 base_ws_app_not_found\n- 4200 base_record_select_value_invalid（SELECT 字段值不在 options）\n- 4210 base_open_id_invalid（USER 字段 open_id 无效）\n- 4213 base_record_key_invalid（REFERENCE 字段 record_key 不存在）",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/InsertRecordsResponse" },
@@ -284,7 +284,7 @@
         },
         "responses": {
           "200": {
-            "description": "成功（code=200）或业务错误。可能错误码：\n- 4035 file_too_large（FILE 字段的 file_key 对应文件超过 100 MB，data.file_keys 带出 key）\n- 4041 file_not_found（FILE 字段的 file_key 不是当前工作区已 confirm 登记的文件，data.file_keys 带出 key）\n- 4084 invalid_open_api_user_id\n- 4133 base_table_not_found\n- 4140 base_record_not_found（record_title 找不到对应记录）\n- 4142 base_record_field_invalid\n- 4143 base_record_title_not_unique（record_title 对应多条记录）\n- 4199 base_ws_app_not_found\n- 4200 base_record_select_value_invalid\n- 4203 base_record_no_title_column（传 record_title 但表无 title 列）\n- 4204 base_record_multiple_title_columns（表有多个 title 列，无法解析）\n- 4210 base_open_id_invalid\n- 4213 base_record_key_invalid（REFERENCE 字段 record_key 不存在）",
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4035 file_too_large（FILE 字段的 file_key 对应文件超过 100 MB，data.file_keys 带出 key）\n- 4041 file_not_found（FILE 字段的 file_key 不是当前工作区已 confirm 登记的文件，data.file_keys 带出 key）\n- 4042 permission_denied（FILE 字段新挂上的 file_key 已被知识库文档用着，而用户看不到那份文档，data.file_keys 带出 key；格子里原有的文件不受影响）\n- 4084 invalid_open_api_user_id\n- 4133 base_table_not_found\n- 4140 base_record_not_found（record_title 找不到对应记录）\n- 4142 base_record_field_invalid\n- 4143 base_record_title_not_unique（record_title 对应多条记录）\n- 4199 base_ws_app_not_found\n- 4200 base_record_select_value_invalid\n- 4203 base_record_no_title_column（传 record_title 但表无 title 列）\n- 4204 base_record_multiple_title_columns（表有多个 title 列，无法解析）\n- 4210 base_open_id_invalid\n- 4213 base_record_key_invalid（REFERENCE 字段 record_key 不存在）",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/UpdateRecordResponse" }
@@ -398,7 +398,7 @@
         },
         "responses": {
           "200": {
-            "description": "成功（code=200）或业务错误。可能错误码：\n- 4035 file_too_large（FILE 字段的 file_key 对应文件超过 100 MB，data.file_keys 带出 key）\n- 4041 file_not_found（FILE 字段的 file_key 不是当前工作区已 confirm 登记的文件，data.file_keys 带出 key）\n- 4084 invalid_open_api_user_id\n- 4133 base_table_not_found\n- 4140 base_record_not_found\n- 4142 base_record_field_invalid\n- 4143 base_record_title_not_unique（record_title 对应多条记录）\n- 4199 base_ws_app_not_found\n- 4200 base_record_select_value_invalid\n- 4203 base_record_no_title_column\n- 4204 base_record_multiple_title_columns\n- 4210 base_open_id_invalid\n- 4213 base_record_key_invalid（REFERENCE 字段 record_key 不存在）",
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4035 file_too_large（FILE 字段的 file_key 对应文件超过 100 MB，data.file_keys 带出 key）\n- 4041 file_not_found（FILE 字段的 file_key 不是当前工作区已 confirm 登记的文件，data.file_keys 带出 key）\n- 4042 permission_denied（FILE 字段新挂上的 file_key 已被知识库文档用着，而用户看不到那份文档，data.file_keys 带出 key；格子里原有的文件不受影响）\n- 4084 invalid_open_api_user_id\n- 4133 base_table_not_found\n- 4140 base_record_not_found\n- 4142 base_record_field_invalid\n- 4143 base_record_title_not_unique（record_title 对应多条记录）\n- 4199 base_ws_app_not_found\n- 4200 base_record_select_value_invalid\n- 4203 base_record_no_title_column\n- 4204 base_record_multiple_title_columns\n- 4210 base_open_id_invalid\n- 4213 base_record_key_invalid（REFERENCE 字段 record_key 不存在）",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/InsertRecordsResponse" }

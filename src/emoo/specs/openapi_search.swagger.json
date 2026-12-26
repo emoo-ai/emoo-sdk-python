@@ -179,6 +179,7 @@
           "key": { "type": "string", "description": "桶 key；无 group_by 时为 'total'" },
           "doc_count": { "type": "integer", "description": "桶内文档数" },
           "metric_value": { "type": "number", "nullable": true, "description": "sum/avg/min/max 结果；count 时为 null" },
+          "metric_date": { "type": "string", "nullable": true, "description": "日期字段的 min/max/avg：metric_value（毫秒时间戳）对应的日期，如 2026-07-20 或 2026-09-01 16:54:37；其他情况为 null" },
           "values": {
             "type": "array",
             "nullable": true,
