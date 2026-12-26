@@ -62,7 +62,7 @@ async def count_for_key(api, workspace_id, keyword):
 
 公网使用 HTTPS。显式配置的非本地 HTTP 会告警且明文传输凭证，仅适用于可信隔离网络。不要自动降级。非本地 SSO 保持 HTTPS。
 
-仅当应用使用 EMOO 单点登录时，安装 sso 可选依赖，使用独立 SSO 凭证。EmooSSO.begin() 的 Login 存在服务端并绑定浏览器，回调一次性取出后 finish(login, code=..., state=...)。每次请求用 await sso.user(api, access_token) 取得核验后的用户视图。验证失败就拒绝访问。退出通知用 verify_logout 校验，按 jti 去重、sid 撤销本地会话。应用自行管理 Cookie 和本地权限。
+仅当应用使用 EMOO 单点登录时，安装 sso 可选依赖，使用独立 SSO 凭证。EmooSSO.begin() 的 Login 存在服务端并绑定浏览器，回调一次性取出后 finish(login, code=..., state=...)。每次请求用 await sso.user(api, access_token) 取得核验后的用户视图。验证失败就拒绝访问。仅当应用必须使用自有登录页、且管理员已为该应用开启密码登录时，才在服务端用 await sso.password_login(username, password)，按 SsoError.code 提示用户，密码不得记录或保存。退出通知用 verify_logout 校验，按 jti 去重、sid 撤销本地会话。应用自行管理 Cookie 和本地权限。
 
 ## 按当前安装版本写代码
 

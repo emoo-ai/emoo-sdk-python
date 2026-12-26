@@ -63,6 +63,35 @@ async def test_code_pkce_refresh_and_session(sso):
         assert (await sso.userinfo(token))["sub"] == "alice"
 
 
+async def test_password_login_verifies_identity_and_hides_secrets(sso):
+    with respx.mock() as router:
+        keys(router)
+        issue = router.post(SSO + "/password_login").respond(200, json={
+            "access_token": signed(), "refresh_token": "private-refresh"})
+        online = router.post(SSO + "/introspect").respond(200, json=ACTIVE)
+        result = await sso.password_login("13800000000", "p@ss word", client_ip="203.0.113.7")
+        assert result.identity.open_id == "alice" and online.called
+        assert parse_qs(issue.calls.last.request.content.decode()) == {
+            "client_id": ["sso-client"], "client_secret": ["secret"],
+            "username": ["13800000000"], "password": ["p@ss word"], "client_ip": ["203.0.113.7"]}
+        await sso.password_login("13800000000", "p@ss word")
+        assert "client_ip" not in parse_qs(issue.calls.last.request.content.decode())
+
+
+@pytest.mark.parametrize("status,body,code", [
+    (400, {"error": "invalid_credentials", "error_description": "密码错误"}, "invalid_credentials"),
+    (429, {"error": "account_locked"}, "account_locked"),
+    (404, None, None), (502, ["bad gateway"], None), (400, {"error": {"nested": 1}}, None),
+])
+async def test_password_login_error_code(sso, status, body, code):
+    with respx.mock() as router:
+        router.post(SSO + "/password_login").respond(status, json=body)
+        with pytest.raises(SsoError) as caught:
+            await sso.password_login("13800000000", "private-password")
+        assert caught.value.code == code
+        assert "private-password" not in str(caught.value)
+
+
 async def test_state_and_expiry_before_network(sso):
     login = sso.begin()
     with respx.mock() as router:
