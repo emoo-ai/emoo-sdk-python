@@ -41,6 +41,35 @@ async def logout_notice(logout_token):
     await store.revoke_once(claims["iss"], claims["aud"], claims["sid"], claims["jti"])
 ```
 
+## 使用自有登录页
+
+默认请用上面的跳转登录。只有应用必须全程使用自己的登录页时，才由服务端提交用户输入的 EMOO 账号密码。这会让应用接触到用户的 EMOO 密码，因此平台默认关闭，需工作区管理员在「SSO 应用」中为该应用开启「允许账号密码登录」。旧版平台没有此接口。
+
+```python
+from emoo.sso import SsoError
+
+MESSAGES = {
+    "invalid_credentials": "账号或密码错误",
+    "account_locked": "密码错误次数过多，请 5 分钟后再试",
+    "rate_limited": "登录尝试过于频繁，请稍后再试",
+    "account_disabled": "账号已停用，请联系管理员",
+    "not_workspace_member": "你还不是该企业的成员，请联系管理员",
+}
+
+async def password_login(browser, username, password):
+    try:
+        tokens = await sso.password_login(username, password)
+    except SsoError as exc:
+        raise PermissionError(MESSAGES.get(exc.code, "登录暂不可用")) from exc
+    return await store.rotate_session(browser, tokens)
+```
+
+- 返回值与 finish 相同，后续校验、刷新和退出通知也一致。
+- 账号不存在与密码错误统一返回 invalid_credentials，不要向用户区分。
+- 能确认最终用户真实 IP 时传 client_ip，平台按它限制失败次数。误传反向代理的 IP 会让所有用户共用额度，拿不准时不传。
+- 登录接口须校验请求来源，防止其他网站代为提交。公网使用 HTTPS，密码不写日志、不保存。
+- 会话最长 7 天，到期重新输入密码。注册和找回密码仍在 EMOO 完成。
+
 ## 开通工作区 SSO 应用
 
 初始化服务端使用未绑定用户的工作区 OAuth 客户端。开通本身只需要基础 SDK。请先核对目标部署和工作区，使用固定的项目标识、环境和受信任的 HTTPS 域名。已有应用可用 `await api.sso_apps.get(**target)` 查询真实登记地址、启用状态及授权人。旧平台仍可手工配置。

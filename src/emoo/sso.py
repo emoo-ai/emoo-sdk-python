@@ -18,7 +18,14 @@ LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 
 
 class SsoError(Exception):
-    """登录、在线验证或退出通知校验失败。不得沿用未经确认的身份。"""
+    """登录、在线验证或退出通知校验失败。不得沿用未经确认的身份。
+
+    code 是平台返回的错误标识，如 invalid_credentials。平台没有返回时为 None。
+    """
+
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -45,9 +52,17 @@ class Tokens:
     expires_at: int
 
 
+def _error_code(response: httpx.Response) -> str | None:
+    try:
+        code = response.json()["error"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return code if isinstance(code, str) else None
+
+
 def _object(response: httpx.Response) -> dict:
     if response.status_code != 200:
-        raise SsoError(f"SSO 请求失败，HTTP {response.status_code}")
+        raise SsoError(f"SSO 请求失败，HTTP {response.status_code}", _error_code(response))
     try:
         data = response.json()
     except ValueError as exc:
@@ -102,20 +117,31 @@ class EmooSSO:
         if (not code or not state or not state.isascii() or time.time() >= login.expires_at
                 or not secrets.compare_digest(login.state, state)):
             raise SsoError("登录事务无效或过期")
-        return await self._tokens(grant_type="authorization_code", code=code,
+        return await self._tokens("token", grant_type="authorization_code", code=code,
                                   redirect_uri=self.redirect_uri, code_verifier=login.verifier)
+
+    async def password_login(self, username: str, password: str, *, client_ip: str | None = None) -> Tokens:
+        """用 EMOO 账号密码登录，供必须使用自有登录页的应用。能跳转登录时优先用 begin 和 finish。
+
+        需管理员为应用开启密码登录，未开启时 SsoError.code 为 unauthorized_client。
+        client_ip 是最终用户的真实 IP，拿不准时不传。密码不得写入日志或保存。
+        """
+        fields = dict(username=username, password=password)
+        if client_ip:
+            fields["client_ip"] = client_ip
+        return await self._tokens("password_login", **fields)
 
     async def refresh(self, refresh_token: str) -> Tokens:
         """用返回的新凭证原子替换旧凭证，调用方应串行刷新同一会话。"""
-        return await self._tokens(grant_type="refresh_token", refresh_token=refresh_token)
+        return await self._tokens("token", grant_type="refresh_token", refresh_token=refresh_token)
 
     async def _post(self, path: str, **fields) -> dict:
         return _object(await self._http.post("/sso/v1/" + path, data={
             "client_id": self.client_id, "client_secret": self._secret, **fields,
         }))
 
-    async def _tokens(self, **fields) -> Tokens:
-        data = await self._post("token", **fields)
+    async def _tokens(self, path: str, **fields) -> Tokens:
+        data = await self._post(path, **fields)
         token = _text(data, "access_token")
         identity, exp = await self._verify(token)
         return Tokens(identity, token, data.get("refresh_token"), exp)
