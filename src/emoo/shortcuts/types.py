@@ -9,9 +9,13 @@
   （`feishu://docs/home` 等）合法，DTO 不加任何格式约束。
 """
 
+from typing import Literal
+
 from pydantic import BaseModel
 
-__all__ = ["Shortcut"]
+__all__ = ["Shortcut", "ShortcutOpenMode"]
+
+ShortcutOpenMode = Literal["builtin_browser", "new_window"]
 
 
 class Shortcut(BaseModel):
@@ -19,5 +23,6 @@ class Shortcut(BaseModel):
     title: str
     url: str
     order: int
+    open_mode: ShortcutOpenMode | None = None  # 旧平台未返回时保持 None。
     icon_url: str = ""
     auto_icon_url: str = ""

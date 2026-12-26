@@ -3,7 +3,7 @@
   "info": {
     "title": "emoo 文件管理 OpenAPI",
     "version": "1.2.0",
-    "description": "客户端直传对象存储模式的文件上传与下载接口，配合数据表 FILE 类型字段使用。\n\n上传流程与调用方最简实现代码见 [文件上传流程](openapi_kb_file.md)。\n\n约束：\n- 单文件最大 100 MB\n- 单次批量凭证/确认最多 20 个文件\n- 上传凭证 1h 过期，下载链接 24h 过期\n- 内容解析：单次最多 20 个 file_key，>50MB 文件跳过，不走 OCR（图片/纯扫描 PDF 返回空 content）\n\n调用方无需关心底层 storage provider（MinIO / OSS / S3 / 其他），`upload` 字段是统一指令。",
+    "description": "通过 emoo 上传、下载文件，或按 `file_key` 提取正文。提取正文无需先写入数据表或知识库。\n\n上传流程与调用方最简实现代码见 [文件上传流程](openapi_kb_file.md)。\n\n上传和提取限制\n- 单文件最大 100 MB\n- 单次批量凭证/确认最多 20 个文件\n- 上传凭证 1h 过期，下载链接 24h 过期\n- 每次可提取 1–20 个文件，超过 50 MiB 的文件跳过解析。图片和扫描页的识别取决于平台的 MinerU 配置\n\n调用方无需关心底层 storage provider（MinIO / OSS / S3 / 其他），`upload` 字段是统一指令。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
   "servers": [
@@ -157,11 +157,11 @@
         "description": "单个文件的解析结果",
         "properties": {
           "file_key": { "type": "string" },
-          "content": { "type": "string", "description": "解析出的文本；空串表示拿不到文本，原因见 reason" },
+          "content": { "type": "string", "description": "提取到的正文，可能包含 Markdown。空字符串表示未取得正文，原件仍可能有文字。" },
           "reason": {
             "type": "string",
             "enum": ["unsupported_file_type", "image_parse_skipped", "file_too_large", "extract_failed"],
-            "description": "仅在没抽到内容且可明确归因时返回。unsupported_file_type=不支持的文件类型（如 .mp4/.zip）；image_parse_skipped=图片被跳过未解析（当前环境不具备图片 OCR/MinerU 能力；自部署配 MinerU 后可解析）；file_too_large=超过 50MB 解析上限；extract_failed=下载或解析异常。content 为空串且无 reason 表示解析成功但文件本身无文本。"
+            "description": "仅在正文为空且有明确原因时返回。`unsupported_file_type` 表示不支持该文件类型，`image_parse_skipped` 表示图片跳过解析或未取得文字，`file_too_large` 表示超过 50 MiB，`extract_failed` 表示下载或解析出现异常。未返回 `reason` 时不能断定原件没有文字。"
           }
         },
         "required": ["file_key", "content"]
@@ -324,7 +324,7 @@
         ],
         "responses": {
           "200": {
-            "description": "成功（code=200）或业务错误。可能错误码：\n- 4015 invalid_params（缺 file_key 参数）\n- 4041 file_not_found（file_key 不存在）\n- 4084 invalid_open_api_user_id",
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4015 invalid_params（缺 file_key 参数）\n- 4041 file_not_found（file_key 不存在）\n- 4042 permission_denied（用户不是工作区成员；或文件属于知识库文档，用户看不到这份文档。文件版本里的旧文件只给能改这份文件的人，回收站里的只给工作区管理员）\n- 4084 invalid_open_api_user_id",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/DownloadUrlResponse" },
@@ -351,7 +351,7 @@
       "post": {
         "tags": ["知识库/文件管理"],
         "summary": "解析文件内容为文本",
-        "description": "按 `file_key` 批量解析文件内容为纯文本（同步返回）。支持有文本层的格式：pdf / docx / doc / pptx / xlsx / xls / csv / txt / md / html / json / xml。\n\nSaaS 环境不走 OCR：图片文件与纯扫描 PDF 返回空 `content`（reason=image_parse_skipped）。自部署（self_hosted）且平台配置了 MinerU 时，图片与 PDF（含扫描页/内嵌图片）走 MinerU 解析返回 markdown（同步等待最长约 10 分钟，调用方 HTTP 超时需 ≥ 900s）；MinerU 未配置或失败时回退本地行为。>50MB 文件跳过解析返回空 `content`。没抽到内容且可明确归因时带 `reason` 字段（unsupported_file_type / image_parse_skipped / file_too_large / extract_failed）。跨工作区的 `file_key` 不出现在返回中。对话里用户上传的附件同样可解析（Webhook 智能体请求里 `attachments` / `chat_history[].attachments` 中的 `file_key`，须属于当前凭证所在工作区）；图片/PDF 走 MinerU 的解析结果缓存 24 小时，重复请求直接返回。单次最多 20 个。",
+        "description": "按 `file_key` 同步提取正文。需要当前工作区的用户身份。一次提交 1–20 个文件键。对于同工作区的 Webhook 附件，可从本轮 `attachments[]` 或历史 `chat_history[].attachments[]` 直接取 `file_key`。按返回的 `file_key` 匹配结果，跨工作区或找不到的文件不会出现在结果中；文件属于知识库文档而用户看不到这份文档的，同样不出现（判定同 download-url）。超过 50 MiB 的文件返回空正文和 `file_too_large`。\n\n**图片与 PDF**\n\nSaaS 和自部署均按平台的 MinerU 配置决定是否启用识别。启用后，平台可将 PDF、PNG、JPG、JPEG 的临时下载链接提交给配置的 MinerU 服务，取得 Markdown 正文。同步轮询可能持续约 10 分钟，建议将客户端 HTTP 超时设为 900 秒或更长，并核对服务端和网关的超时设置。\n\n**本地提取**\n\nMinerU 未启用、不支持该格式或解析失败时，平台回退到本地提取。本接口跳过本地 OCR，PDF 只读文字层，纯扫描 PDF 可能返回空正文且不带 `reason`。未超出大小限制的图片未取得文字时返回 `image_parse_skipped`。本地还支持 DOCX、DOC、PPTX、XLSX、XLS、CSV、TXT、MD、MARKDOWN、HTML、HTM、JSON 和 XML。\n\n**结果复用**\n\n平台可按文件键分别缓存本地提取和 MinerU 成功产生的非空正文，限 UTF-8 编码后不超过 1 MiB，缓存期 24 小时。空结果和超限正文不缓存，MinerU 失败后的本地结果不会写入 MinerU 缓存。",
         "operationId": "extractFileContent",
         "requestBody": {
           "required": true,

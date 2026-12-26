@@ -139,6 +139,30 @@ async def test_create_custom_protocol_url() -> None:
 
 
 @pytest.mark.asyncio
+async def test_open_mode_is_sent_only_when_given() -> None:
+    """open_mode 传了才上送；不传时更新保留原打开方式，旧平台不返回时为 None。"""
+    client = make_emoo()
+    base = {"title": "Apifox 调试", "url": "http://open.emooai.com"}
+    with respx.mock(base_url=BASE_URL) as router:
+        create = router.post("/open-api/v1/shortcut").mock(
+            return_value=httpx.Response(200, json=envelope(_shortcut(open_mode="builtin_browser")))
+        )
+        update = router.put("/open-api/v1/shortcut/11").mock(
+            return_value=httpx.Response(200, json=envelope(_shortcut()))
+        )
+        created = await client.shortcuts.create(**base, open_mode="builtin_browser")
+        assert body_of(create) == {**base, "open_mode": "builtin_browser"}
+        assert created.open_mode == "builtin_browser"
+
+        await client.shortcuts.update(11, **base, open_mode="new_window")
+        assert body_of(update) == {**base, "open_mode": "new_window"}
+        updated = await client.shortcuts.update(11, **base)
+        assert body_of(update) == base
+        assert updated.open_mode is None
+    await client.close()
+
+
+@pytest.mark.asyncio
 async def test_create_limit_exceeded() -> None:
     """4113 data_limit_exceeded（已达 10 个上限，data.limit=10）。"""
     client = make_emoo()

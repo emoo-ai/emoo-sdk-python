@@ -105,7 +105,7 @@ class ExtractReason(str, Enum):
     """
 
     UNSUPPORTED_FILE_TYPE = "unsupported_file_type"  # 不支持的类型（如 .mp4 / .zip）
-    IMAGE_PARSE_SKIPPED = "image_parse_skipped"  # 图片未解析（环境无 OCR / MinerU）
+    IMAGE_PARSE_SKIPPED = "image_parse_skipped"  # 图片跳过解析或未取得文字
     FILE_TOO_LARGE = "file_too_large"  # 超过 50MB 解析上限
     EXTRACT_FAILED = "extract_failed"  # 下载或解析异常
 

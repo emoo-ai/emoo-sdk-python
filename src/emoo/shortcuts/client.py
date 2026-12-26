@@ -23,7 +23,7 @@
 from __future__ import annotations
 
 from .._base import segment
-from .types import Shortcut
+from .types import Shortcut, ShortcutOpenMode
 
 __all__ = ["ShortcutsAPI"]
 
@@ -45,9 +45,13 @@ class ShortcutsAPI:
         raw = await self._request("GET", _SHORTCUT_PATH)
         return [Shortcut.model_validate(item) for item in raw]
 
-    async def create(self, *, title: str, url: str, icon_url: str | None = None) -> Shortcut:
+    async def create(
+        self, *, title: str, url: str, icon_url: str | None = None,
+        open_mode: ShortcutOpenMode | None = None,
+    ) -> Shortcut:
         """POST /shortcut — 创建快捷方式，追加到列表末尾。
 
+        open_mode 不传时为 new_window（新窗口），传 builtin_browser 用内置浏览器打开。
         每用户上限 10 个，超过返 4113 data_limit_exceeded（data.limit=10）。
         错误码：4006 workspace_not_found；4113；HTTP 400 validation_error
         （缺失/超长——title/url 已预校验非空，长度上限 server 侧把关）；
@@ -60,13 +64,19 @@ class ShortcutsAPI:
         body = {"title": title, "url": url}
         if icon_url is not None:
             body["icon_url"] = icon_url
+        if open_mode is not None:
+            body["open_mode"] = open_mode
         raw = await self._request("POST", _SHORTCUT_PATH, json=body)
         return Shortcut.model_validate(raw)
 
-    async def update(self, shortcut_id: int, *, title: str, url: str, icon_url: str | None = None) -> Shortcut:
+    async def update(
+        self, shortcut_id: int, *, title: str, url: str, icon_url: str | None = None,
+        open_mode: ShortcutOpenMode | None = None,
+    ) -> Shortcut:
         """PUT /shortcut/{id} — 整体覆盖更新标题和链接（两者都必填）。
 
-        icon_url 不传保留原图标，传空字符串清除。排序值不受影响。错误码：4006 workspace_not_found；
+        icon_url 不传保留原图标，传空字符串清除。open_mode 不传保留原打开方式。
+        排序值不受影响。错误码：4006 workspace_not_found；
         4012 data_not_found（id 不存在或不属于当前用户）；
         HTTP 400 validation_error；4084。
         """
@@ -77,6 +87,8 @@ class ShortcutsAPI:
         body = {"title": title, "url": url}
         if icon_url is not None:
             body["icon_url"] = icon_url
+        if open_mode is not None:
+            body["open_mode"] = open_mode
         raw = await self._request("PUT", f"{_SHORTCUT_PATH}/{segment(shortcut_id)}", json=body)
         return Shortcut.model_validate(raw)
 

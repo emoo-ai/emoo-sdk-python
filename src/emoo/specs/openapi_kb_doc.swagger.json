@@ -279,7 +279,7 @@
         },
         "responses": {
           "200": {
-            "description": "成功（code=200）或业务错误。可能错误码：\n- 4012 data_not_found（folder_id 不属于当前应用）\n- 4015 invalid_params（扩展名不在白名单 / 参数缺失或格式不合法）\n- 4035 file_too_large（单文件超过知识库建档上限 500MB）\n- 4041 file_not_found（file_key 未确认上传 / 文件不存在）\n- 4084 invalid_open_api_user_id",
+            "description": "成功（code=200）或业务错误。可能错误码：\n- 4012 data_not_found（folder_id 不属于当前应用）\n- 4015 invalid_params（扩展名不在白名单 / 参数缺失或格式不合法）\n- 4035 file_too_large（单文件超过知识库建档上限 500MB）\n- 4041 file_not_found（file_key 未确认上传 / 文件不存在）\n- 4042 permission_denied（这个 file_key 已被别的知识库文档用着，而用户看不到那份文档）\n- 4084 invalid_open_api_user_id",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/KbFileCreateResponse" },
@@ -363,7 +363,7 @@
       "post": {
         "tags": ["知识库/上传文件"],
         "summary": "批量登记已上传的文件（文件夹导入）",
-        "description": "把一批**已上传**的文件登记为知识库文件，按各 item 的 `folder_path` 在目标 folder 下逐段自动建目录。\n\n- 单项语义错误（扩展名 / 大小 / file_key / 目录深度）只计入 `failed` 明细，不影响其余项\n- 同目录「同名 + 同大小」的已有文件幂等跳过（`skipped`），重复导入同一文件夹可安全重试\n- 展示名固定 = file_name（批量面不支持单独指定 title）",
+        "description": "把一批**已上传**的文件登记为知识库文件，按各 item 的 `folder_path` 在目标 folder 下逐段自动建目录。\n\n- 单项语义错误（扩展名 / 大小 / file_key / 目录深度）只计入 `failed` 明细，不影响其余项；file_key 已被别的知识库文档用着而用户看不到那份文档的，该项以 4042 计入 `failed`\n- 同目录「同名 + 同大小」的已有文件幂等跳过（`skipped`），重复导入同一文件夹可安全重试\n- 展示名固定 = file_name（批量面不支持单独指定 title）",
         "operationId": "createKbFileBatch",
         "requestBody": {
           "required": true,
@@ -480,7 +480,7 @@
         },
         "responses": {
           "200": {
-            "description": "成功（code=200，data 为换完文件的文档）或业务错误。可能错误码：\n- 4012 data_not_found（doc_key 不存在、不属于当前应用，或不是文件型文档）\n- 4015 invalid_params（新文件扩展名不在白名单）\n- 4035 file_too_large（新文件超过 500MB）\n- 4041 file_not_found（新 file_key 未确认上传）\n- 4042 permission_denied（无编辑权）\n- 4084 invalid_open_api_user_id",
+            "description": "成功（code=200，data 为换完文件的文档）或业务错误。可能错误码：\n- 4012 data_not_found（doc_key 不存在、不属于当前应用，或不是文件型文档）\n- 4015 invalid_params（新文件扩展名不在白名单）\n- 4035 file_too_large（新文件超过 500MB）\n- 4041 file_not_found（新 file_key 未确认上传）\n- 4042 permission_denied（无编辑权；或新 file_key 已被别的知识库文档用着，而用户看不到那份文档。这份文件自己的历史版本，能改它的人可以换回）\n- 4084 invalid_open_api_user_id",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/KbFileCreateResponse" } } }
           },
           "401": {

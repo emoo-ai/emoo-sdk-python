@@ -36,7 +36,8 @@ class DocsAPI:
         """POST /data/kb-file — 把已上传文件登记为知识库文档。
 
         `file_key` 必须已 confirm（未确认上传 → 4041）。文件格式不支持时
-        返回 4015，超过知识库建档上限时返回 4035。
+        返回 4015，超过知识库建档上限时返回 4035。`file_key` 已被别的知识库
+        文档使用、而当前用户看不到那份文档时返回 4042。
         `folder_id` None/不传 = 根目录（folder 必须属于当前
         应用，否则 4012）。`title` 缺省 = file_name。
         """
@@ -55,7 +56,11 @@ class DocsAPI:
         return KbFileDoc.model_validate(raw)
 
     async def register_batch(self, items: list[dict], *, folder_id: int | None = None) -> dict:
-        """批量登记已确认上传的文件，检查返回的逐项结果。"""
+        """批量登记已确认上传的文件，检查返回的逐项结果。
+
+        `file_key` 已被别的知识库文档使用、而当前用户看不到那份文档时，该项
+        以 4042 计入 `failed`，其余项照常登记。
+        """
         return await self._request("POST", "/open-api/v1/data/kb-file/batch",
                                    json={"items": items, "folder_id": folder_id})
 
@@ -77,6 +82,8 @@ class DocsAPI:
 
         需要上传者本人或有编辑权的用户。文件未确认上传时返回 4041，
         文档不存在或不属于当前应用时返回 4012，无权编辑时返回 4042。
+        新 file_key 已被别的知识库文档使用、而当前用户看不到那份文档时也返回
+        4042。这份文档自己的历史版本，有编辑权的用户可以换回。
         """
         body: dict[str, Any] = {
             "file_key": file_key,

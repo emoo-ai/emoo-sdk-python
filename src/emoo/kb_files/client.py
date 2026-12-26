@@ -129,6 +129,8 @@ class FilesAPI:
 
         confirm 返回的链接、同工作区聊天或审批附件的链接过期时，可直接传原
         file_key 续签，无需转存。文件不存在或不属于当前工作区时按不存在处理。
+        文件属于知识库文档、而当前用户看不到那份文档时返回 4042。历史版本的
+        文件只给有编辑权的用户，回收站里的只给工作区管理员。
         获取链接不会自动下载文件，也不会覆盖首次审批回调的审计值。
         """
         if not file_key:
@@ -153,13 +155,14 @@ class FilesAPI:
           （ExtractReason：类型不支持 / 图片未解析 / 超过 50MB / 下载或解析
           异常）；`reason` 为 None 只说明 emoo 没给出原因——文件没有文本层与
           无法归因的解析失败都落在这里，不能据此断言文件本身无文本。
-        - `missing`：响应中没有该 key，例如文件不在本工作区，或旧版 emoo 尚不
-          支持该附件。
+        - `missing`：响应中没有该 key，例如文件不在本工作区，文件属于当前用户
+          看不到的知识库文档，或旧版 emoo 尚不支持该附件。
 
-        解析能力取决于平台：SaaS 不走 OCR，图片与纯扫描 PDF 通常取不到文本
-        （图片带 `reason=image_parse_skipped`）。自部署配置 MinerU 后图片与
-        PDF 可解析为 markdown，同步等待最长约 10 分钟（结果缓存 24h）——会
-        超过客户端默认超时（30s）。可传 timeout=300 单独延长本次请求的等待秒数。
+        图片与 PDF 的识别取决于平台是否启用 MinerU，SaaS 和自部署相同。启用后
+        解析为 markdown（非空结果缓存 24h），同步等待最长约 10 分钟，会超过客户端
+        默认超时（30s），可传 timeout=900 单独延长本次请求的等待秒数。未启用或解析失败时只读
+        文字层，纯扫描 PDF 可能返回空文本且不带 `reason`，图片带
+        `reason=image_parse_skipped`。
         """
         if not 1 <= len(file_keys) <= _MAX_BATCH:
             raise ValueError(

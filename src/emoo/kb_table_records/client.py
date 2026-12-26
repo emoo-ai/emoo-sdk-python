@@ -9,10 +9,11 @@
 
 emoo 对入参的外键值做存在性校验：USER 字段 open_id 无效 → 4210，REFERENCE
 字段 record_key 不存在 → 4213，FILE 字段 file_key 不是本工作区已 confirm 的
-文件 → 4041（超过 100 MB → 4035）。参数校验失败（records 缺失 / 超批量、
-定位字段都缺、page_size 越界等）是 **HTTP 400 + body.code=400
-validation_error**，经 `_handle_response` 转成 `EmooError(code=400,
-status_code=400)`；业务错误仍是 HTTP 200 + body.code。
+文件 → 4041（超过 100 MB → 4035；已被知识库文档使用、而当前用户看不到那份
+文档 → 4042）。参数校验失败（records 缺失 / 超批量、定位字段都缺、page_size
+越界等）是 **HTTP 400 + body.code=400 validation_error**，经
+`_handle_response` 转成 `EmooError(code=400, status_code=400)`；业务错误仍是
+HTTP 200 + body.code。
 
 `from __future__ import annotations` 让方法签名 annotation 延迟求值——本类有
 名为 `list` 的方法，会让类 namespace 内 `list[...]` annotation 触发 TypeError。
@@ -55,7 +56,8 @@ class RecordsAPI:
         每个 record 的 fields：key 是 column_key 或 column_name，value 按字段
         类型多态：USER 字段传 open_id（无效 → 4210）；FILE 字段传 file_key，
         须是当前工作区已 confirm 的文件（未登记 → 4041，超过 100 MB → 4035，
-        `data.file_keys` 带出问题 key）；REFERENCE 字段的 record_key 不存在
+        已被知识库文档使用、而当前用户看不到那份文档 → 4042，`data.file_keys`
+        带出问题 key）；REFERENCE 字段的 record_key 不存在
         → 4213 base_record_key_invalid。
         """
         require_table_id(
@@ -81,7 +83,8 @@ class RecordsAPI:
         `record_key` / `record_title` 二选一；`table_key` / `table_name` 二选一。
         传 `record_title` 时后端通过 title 列解析 record_key（表无 title 列 → 4203，
         多个 title 列 → 4204，对应多条记录 → 4143 base_record_title_not_unique）。
-        fields 的外键校验同 insert（4210 / 4213 / 4041 / 4035）。
+        fields 的外键校验同 insert（4210 / 4213 / 4041 / 4035 / 4042）。4042 只
+        检查新挂上的文件，单元格里原有的文件不受影响。
         """
         require_table_id(
             table_key=table_key, table_name=table_name, fn="RecordsAPI.update"
