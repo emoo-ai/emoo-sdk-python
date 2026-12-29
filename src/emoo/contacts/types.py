@@ -189,7 +189,7 @@ class WsGroupInfo(BaseModel):
     avatar_url: str | None = None
 
 
-class UserListResult(BaseModel):
+class UserListResult(BaseModel, hide_input_in_errors=True):
     """用户列表分页结果。"""
 
     total: int

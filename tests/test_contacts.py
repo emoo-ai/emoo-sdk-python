@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from pydantic import ValidationError
 
 from emoo import Emoo, EmooError, describe
 from emoo.contacts import (
@@ -210,6 +211,16 @@ async def test_roster_field_selection_uses_csv_for_list_and_array_for_batch():
         assert _body_of(batch) == {"open_ids": ["ou_xxx"], "field_keys": keys}
         assert members[0].custom_fields == result.results[0].custom_fields == fields
         assert "https://temp.test/doc" not in repr(result)
+
+
+def test_invalid_roster_page_does_not_expose_field_values_in_error():
+    user = _ws_user(custom_fields={"city": "PRIVATE_CITY"})
+    del user["ws_user_type"]
+    with pytest.raises(ValidationError, match="ws_user_type") as exc:
+        UserListResult.model_validate({
+            "total": 1, "page_size": 50, "current_page": 1, "total_pages": 1, "results": [user],
+        })
+    assert "PRIVATE_CITY" not in str(exc.value)
 
 
 @pytest.mark.parametrize("keys", [[], [""], ["a", " "], ["a,b"], "abc", [None]])
