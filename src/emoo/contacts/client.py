@@ -1,6 +1,6 @@
 """emoo 通讯录 API（见 specs）。
 
-- `UsersAPI` 支持当前用户、成员查询、加入、更新、启停、移出和私有化密码重置。
+- `UsersAPI` 支持当前用户、成员查询、加入、更新、启停、移出、设置工作区管理员和私有化密码重置。
 - `GroupsAPI` 支持单个和批量角色管理，以及角色成员的查询、加入和移除。
 
 三个特殊语义：
@@ -126,13 +126,15 @@ class UsersAPI:
         self,
         *,
         keyword: str | None = None,
+        ws_user_type: int | None = None,
         page_size: int = 50,
         current_page: int = 1,
         field_keys: list[str] | None = None,
     ) -> UserListResult:
         """GET /ws-user — 分页返回当前 workspace 用户列表。
 
-        需要 WS_USER VIEW 权限。`keyword` 不传时返回全量分页。
+        需要 WS_USER VIEW 权限。ws_user_type 可与 keyword 组合，先筛选再分页。
+        1 为普通成员，2 为管理员，3 为创建人。不传时包含所有类型。
         指定 field_keys 时另需 WS_USER EDIT 权限，成员的 custom_fields 只含所选字段。
 
         错误码：4006 workspace_not_found；4084 invalid_open_api_user_id。
@@ -143,6 +145,10 @@ class UsersAPI:
         }
         if keyword is not None:
             params["keyword"] = keyword
+        if ws_user_type is not None:
+            if type(ws_user_type) is not int or ws_user_type not in (1, 2, 3):
+                raise ValueError("ws_user_type must be 1, 2 or 3")
+            params["ws_user_type"] = ws_user_type
         if field_keys is not None:
             _require_field_keys(field_keys)
             params["field_keys"] = ",".join(field_keys)
@@ -175,6 +181,15 @@ class UsersAPI:
         """批量移出当前工作区，保留平台账号。禁止移出自己或拥有者。"""
         _require_open_ids(open_ids, fn="UsersAPI.remove", max_n=_BATCH_MAX)
         await self._request("DELETE", _WS_USER_PATH, json={"open_ids": open_ids})
+
+    async def set_admin(self, open_id: str, *, is_admin: bool) -> None:
+        """当前工作区创建人授予或撤销另一名成员的管理员权限。open_id 指定目标成员。"""
+        _require_open_ids([open_id], fn="UsersAPI.set_admin")
+        if not isinstance(is_admin, bool):
+            raise ValueError("UsersAPI.set_admin: is_admin must be a boolean")
+        await self._request(
+            "PUT", f"{_WS_USER_PATH}/admin", json={"open_id": open_id, "is_admin": is_admin},
+        )
 
     async def reset_password(self, open_id: str, *, new_password: str) -> None:
         """私有化管理员用本人 API Key 重置其他成员的平台密码，使其全部会话失效。"""

@@ -123,7 +123,8 @@ async def test_users_list_default_pagination() -> None:
 
 
 @pytest.mark.asyncio
-async def test_users_list_with_keyword_and_pagination() -> None:
+@pytest.mark.parametrize("ws_user_type", [None, 1, 2, 3])
+async def test_users_list_with_keyword_and_pagination(ws_user_type) -> None:
     client = _client()
     with respx.mock(base_url=BASE_URL) as router:
         route = router.get("/open-api/v1/ws-user").mock(
@@ -140,10 +141,21 @@ async def test_users_list_with_keyword_and_pagination() -> None:
                 ),
             )
         )
-        await client.ws_users.list(keyword="张", page_size=20, current_page=2)
+        await client.ws_users.list(keyword="张", ws_user_type=ws_user_type, page_size=20, current_page=2)
 
-        query = _query_of(route)
-        assert query == {"keyword": "张", "page_size": "20", "current_page": "2"}
+        expected = {"keyword": "张", "page_size": "20", "current_page": "2"}
+        if ws_user_type is not None:
+            expected["ws_user_type"] = str(ws_user_type)
+        assert _query_of(route) == expected
+    await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [True, 0, 4, "2,3"])
+async def test_users_list_rejects_invalid_type(value) -> None:
+    client = _client()
+    with respx.mock(), pytest.raises(ValueError, match="ws_user_type"):
+        await client.ws_users.list(ws_user_type=value)
     await client.close()
 
 
@@ -612,7 +624,7 @@ async def test_member_lifecycle_sends_json_and_preserves_workspace_errors(action
 
 @pytest.mark.parametrize("operation", [
     "listWsUserFields", "listWsUsers", "batchGetWsUsers", "updateWsUsers",
-    "createWsUsers", "removeWsUsers", "enableWsUsers", "disableWsUsers",
+    "createWsUsers", "removeWsUsers", "enableWsUsers", "disableWsUsers", "setWsUserAdmin",
     "batchCreateWsGroups", "batchUpdateWsGroups", "batchDeleteWsGroups", "batchRemoveWsGroupMembers",
 ])
 async def test_contact_operations_require_member_identity(operation):
@@ -634,6 +646,35 @@ async def test_password_reset_requires_api_key_even_for_authorized_oauth_user():
                     await caller.call(operation)
         with pytest.raises(ValueError, match="API Key"):
             await user.ws_users.reset_password("ou_a", new_password="fixture-2")
+        assert not router.calls
+
+
+@pytest.mark.parametrize("auth", ["oauth", "key"])
+@pytest.mark.parametrize("is_admin", [True, False], ids=["grant", "revoke"])
+async def test_set_admin_uses_operator_identity_and_targets_one_member(auth, is_admin):
+    api = _client() if auth == "oauth" else Emoo(BASE_URL, api_key="emoo_fixed")
+    async with api, respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/ws-user/admin").respond(json=_envelope(None))
+        assert await api.ws_users.set_admin("ou_a", is_admin=is_admin) is None
+        assert _body_of(route) == {"open_id": "ou_a", "is_admin": is_admin}
+        assert route.calls.last.request.headers.get("Emoo-User-Id") == (DEFAULT_USER_ID if auth == "oauth" else None)
+
+
+@pytest.mark.parametrize("status, code", [(403, 403), (200, 4007), (200, 4264)],
+                         ids=["forbidden", "unknown-member", "disabled-member"])
+async def test_set_admin_propagates_permission_and_member_errors(status, code):
+    async with Emoo(BASE_URL, api_key="emoo_fixed") as client, respx.mock(base_url=BASE_URL) as router:
+        router.put("/open-api/v1/ws-user/admin").respond(status_code=status, json=_envelope(None, code=code))
+        with pytest.raises(EmooError) as error:
+            await client.ws_users.set_admin("ou_a", is_admin=True)
+        assert error.value.code == code
+
+
+@pytest.mark.parametrize("open_id, is_admin", [(" ", True), ("ou_a", "false"), ("ou_a", 1)])
+async def test_set_admin_rejects_invalid_input_before_sending(open_id, is_admin):
+    async with Emoo(BASE_URL, api_key="emoo_fixed") as client, respx.mock() as router:
+        with pytest.raises(ValueError):
+            await client.ws_users.set_admin(open_id, is_admin=is_admin)
         assert not router.calls
 
 
