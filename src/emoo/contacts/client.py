@@ -41,6 +41,7 @@ from .types import (
     UpdateWsUserItem,
     UserListResult,
     WsGroupInfo,
+    WsUserField,
     WsUserInfo,
 )
 
@@ -78,6 +79,13 @@ def _require_open_ids(
             raise ValueError(f"{fn}: each open_id must be a non-empty string")
 
 
+def _require_field_keys(keys: list[str]) -> None:
+    if not isinstance(keys, list) or not keys or any(
+        not isinstance(key, str) or not key.strip() or "," in key for key in keys
+    ):
+        raise ValueError("field_keys must be a non-empty list of field keys without commas")
+
+
 def _require_group_ids(
     ws_group_ids: list[int], *, fn: str, max_n: int | None = None
 ) -> None:
@@ -109,16 +117,23 @@ class UsersAPI:
         raw = await self._request("GET", f"{_WS_USER_PATH}/me")
         return CurrentUser.model_validate(raw)
 
+    async def fields(self) -> list[WsUserField]:
+        """查询当前工作区的花名册自定义字段定义。需要 WS_USER EDIT 权限。"""
+        raw = await self._request("GET", f"{_WS_USER_PATH}/fields")
+        return [WsUserField.model_validate(item) for item in raw]
+
     async def list(
         self,
         *,
         keyword: str | None = None,
         page_size: int = 50,
         current_page: int = 1,
+        field_keys: list[str] | None = None,
     ) -> UserListResult:
         """GET /ws-user — 分页返回当前 workspace 用户列表。
 
         需要 WS_USER VIEW 权限。`keyword` 不传时返回全量分页。
+        指定 field_keys 时另需 WS_USER EDIT 权限，成员的 custom_fields 只含所选字段。
 
         错误码：4006 workspace_not_found；4084 invalid_open_api_user_id。
         """
@@ -128,6 +143,9 @@ class UsersAPI:
         }
         if keyword is not None:
             params["keyword"] = keyword
+        if field_keys is not None:
+            _require_field_keys(field_keys)
+            params["field_keys"] = ",".join(field_keys)
         raw = await self._request("GET", _WS_USER_PATH, params=params)
         return UserListResult.model_validate(raw)
 
@@ -137,6 +155,7 @@ class UsersAPI:
         """批量加入 1 至 100 人，按输入顺序逐项检查 code 和 open_id。
 
         SaaS 仅可加入已有账号。私有化可用 username 和 initial_password 建号。
+        传 custom_fields 时另需 WS_USER EDIT 权限，新成员须填写全部必填字段。
         重试已有成员会返回原 open_id，保留资料、密码、角色和启用状态。
         """
         raw = await self._request("POST", _WS_USER_PATH, json=_batch_body(items, CreateWsUserItem))
@@ -187,6 +206,8 @@ class UsersAPI:
         **空数组=全部成功**；不会整体回滚，调用方需检查返回值是否为空。
 
         UpdateWsUserItem 实例走 model_dump(exclude_unset=True)，dict 原样透传。
+        custom_fields 只更新指定的 field_key，非必填项传 None 清空。
+        选择字段传选项 value，附件传已确认的花名册 file_key，多值字段传列表。
 
         错误码：4006 workspace_not_found；HTTP 400 validation_error（含空 open_id
         或 items 非数组）；4084。单条 open_id 不存在→进入返回列表（不返 4xxx）。
@@ -200,10 +221,13 @@ class UsersAPI:
         raw = await self._request("PUT", _WS_USER_PATH, json=body)
         return [UpdateWsUserFailedItem.model_validate(item) for item in raw]
 
-    async def batch_get(self, open_ids: list[str]) -> list[WsUserInfo]:
+    async def batch_get(
+        self, open_ids: list[str], *, field_keys: list[str] | None = None,
+    ) -> list[WsUserInfo]:
         """POST /ws-user/batch-get — 批量按 open_id 查询用户（1-100 个）。
 
-        返回用户完整信息（结构同列表接口，含 ws_group_list），按请求顺序；
+        按请求顺序返回用户信息。传入 field_keys 时另需 WS_USER EDIT 权限，
+        custom_fields 按字段键返回，未填写的值为 None。省略时不查询自定义字段。
         重复 open_id 后端自动去重。**查不到 / 不属于当前 workspace 的静默省略**，
         不报错——调用方用「请求集合 - 返回集合」推导缺失项。
 
@@ -211,9 +235,11 @@ class UsersAPI:
         HTTP 400 validation_error（open_ids 空 / 超 100 / 含空串——client 已预校验）。
         """
         _require_open_ids(open_ids, fn="UsersAPI.batch_get", max_n=_BATCH_MAX)
-        raw = await self._request(
-            "POST", f"{_WS_USER_PATH}/batch-get", json={"open_ids": open_ids}
-        )
+        body = {"open_ids": open_ids}
+        if field_keys is not None:
+            _require_field_keys(field_keys)
+            body["field_keys"] = field_keys
+        raw = await self._request("POST", f"{_WS_USER_PATH}/batch-get", json=body)
         return [WsUserInfo.model_validate(item) for item in raw]
 
 

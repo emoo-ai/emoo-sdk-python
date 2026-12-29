@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "emoo 文件管理 OpenAPI",
-    "version": "1.2.0",
-    "description": "通过 emoo 上传、下载文件，或按 `file_key` 提取正文。提取正文无需先写入数据表或知识库。\n\n上传流程与调用方最简实现代码见 [文件上传流程](openapi_kb_file.md)。\n\n上传和提取限制\n- 单文件最大 100 MB\n- 单次批量凭证/确认最多 20 个文件\n- 上传凭证 1h 过期，下载链接 24h 过期\n- 每次可提取 1–20 个文件，超过 50 MiB 的文件跳过解析。图片和扫描页的识别取决于平台的 MinerU 配置\n\n调用方无需关心底层 storage provider（MinIO / OSS / S3 / 其他），`upload` 字段是统一指令。",
+    "version": "1.3.0",
+    "description": "通过 emoo 上传、下载文件，或按 `file_key` 提取正文。提取正文无需先写入数据表或知识库。\n\n上传流程与调用方最简实现代码见 [文件上传流程](openapi_kb_file.md)。\n\n上传和提取限制\n- 单文件最大 100 MB\n- 单次批量凭证/确认最多 20 个文件\n- 上传凭证 1h 过期，普通文件下载链接 24h 过期。花名册附件通过成员查询获取 5 分钟有效的链接\n- 每次可提取 1–20 个文件，超过 50 MiB 的文件跳过解析。图片和扫描页的识别取决于平台的 MinerU 配置\n\n调用方无需关心底层 storage provider（MinIO / OSS / S3 / 其他），`upload` 字段是统一指令。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
   "servers": [
@@ -13,6 +13,13 @@
   "components": {
     "securitySchemes": {
       "BearerAuth": { "type": "http", "scheme": "bearer", "description": "Access Token 或 API Key（emoo_ 开头），格式：Bearer <token>" }
+    },
+    "parameters": {
+      "EmooUserId": {
+        "name": "Emoo-User-Id", "in": "header", "required": false,
+        "schema": { "type": "string" },
+        "description": "处理花名册附件时，OAuth 需指定有通讯录编辑权限的有效成员 open_id。API Key 使用绑定的成员身份。"
+      }
     },
     "schemas": {
       "UploadInstruction": {
@@ -53,7 +60,8 @@
         "properties": {
           "file_name": { "type": "string", "maxLength": 500, "description": "文件名（含扩展名），≤500 字符" },
           "file_size": { "type": "integer", "minimum": 1, "maximum": 104857600, "description": "文件字节数，1 - 104857600（100 MB）" },
-          "mime_type": { "type": "string", "maxLength": 100, "description": "MIME 类型，≤100 字符；可不传，默认空串" }
+          "mime_type": { "type": "string", "maxLength": 100, "description": "MIME 类型，≤100 字符；可不传，默认空串" },
+          "roster_file": { "type": "boolean", "default": false, "description": "指定为花名册专用附件，须有 WS_USER EDIT 权限。可与普通文件同批申请。" }
         },
         "required": ["file_name", "file_size"]
       },
@@ -116,7 +124,7 @@
         "type": "object",
         "properties": {
           "file_key": { "type": "string" },
-          "url": { "type": "string", "description": "24h 有效下载链接" }
+          "url": { "type": "string", "nullable": true, "description": "普通文件返回 24h 有效下载链接。花名册附件返回 null。" }
         },
         "required": ["file_key", "url"]
       },
@@ -210,8 +218,9 @@
       "post": {
         "tags": ["知识库/文件管理"],
         "summary": "获取一批文件的上传凭证",
-        "description": "为 1-20 个文件生成直传凭证与 `file_key`。返回的 `upload` 字段是统一指令：`method=PUT` 时直接 PUT 二进制到 url；`method=POST` 时构造 multipart 表单（form_fields + file_field）。\n\n凭证 1h 过期。",
+        "description": "为 1-20 个文件生成直传凭证与 `file_key`。返回的 `upload` 字段是统一指令：`method=PUT` 时直接 PUT 二进制到 url；`method=POST` 时构造 multipart 表单（form_fields + file_field）。\n\n凭证 1h 过期。上传花名册附件时在对应文件项传 roster_file=true，需当前工作区有效成员的 WS_USER EDIT 权限。上传前核对返回的 file_key 以 roster_files/ 开头，原样使用全部 headers 和 form_fields。",
         "operationId": "getUploadCredentials",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
         "requestBody": {
           "required": true,
           "content": {
@@ -250,6 +259,7 @@
               }
             }
           },
+          "403": { "description": "申请花名册附件凭证的成员已停用或没有通讯录编辑权限" },
           "401": {
             "description": "认证失败（4084）",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
@@ -265,8 +275,9 @@
       "post": {
         "tags": ["知识库/文件管理"],
         "summary": "确认文件上传完成",
-        "description": "客户端直传对象存储完成后调用，通知 emoo 该 `file_key` 已存在并创建文件元数据记录。返回每个文件的 24h 下载链接。\n\n登记前 emoo 会到存储核对真实文件（只读元信息，不取内容）：文件不存在或为空对象 → 4041，实际大小超过 100 MB → 4035，两种情况都在 `data.file_keys` 带出有问题的 key，整批拒收、不登记任何文件。登记的文件大小以存储里的真实值为准，不采用请求里的 `file_size`。",
+        "description": "客户端直传对象存储完成后调用，通知 emoo 该 `file_key` 已存在并创建文件元数据记录。普通文件返回 24h 下载链接。花名册附件按 file_key 自动识别，需 WS_USER EDIT 权限，url 为 null。将 file_key 写入成员的附件字段后，通过成员查询获取下载链接。\n\n登记前 emoo 会到存储核对真实文件（只读元信息，不取内容）：文件不存在或为空对象 → 4041，实际大小超过 100 MB → 4035，两种情况都在 `data.file_keys` 带出有问题的 key，整批拒收、不登记任何文件。登记的文件大小以存储里的真实值为准，不采用请求里的 `file_size`。",
         "operationId": "confirmFileUpload",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
         "requestBody": {
           "required": true,
           "content": {
@@ -302,6 +313,7 @@
               }
             }
           },
+          "403": { "description": "确认花名册附件的成员已停用或没有通讯录编辑权限" },
           "401": {
             "description": "认证失败（4084）",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
@@ -317,7 +329,7 @@
       "get": {
         "tags": ["知识库/文件管理"],
         "summary": "获取文件下载链接",
-        "description": "获取一个 24 小时有效的下载链接。confirm 返回的 URL 过期后用此接口刷新。",
+        "description": "获取一个 24 小时有效的下载链接。confirm 返回的 URL 过期后用此接口刷新。花名册专用 file_key 在此接口返回 4041 file_not_found。",
         "operationId": "getFileDownloadUrl",
         "parameters": [
           { "name": "file_key", "in": "query", "required": true, "schema": { "type": "string" }, "description": "文件 file_key" }
@@ -351,7 +363,7 @@
       "post": {
         "tags": ["知识库/文件管理"],
         "summary": "解析文件内容为文本",
-        "description": "按 `file_key` 同步提取正文。需要当前工作区的用户身份。一次提交 1–20 个文件键。对于同工作区的 Webhook 附件，可从本轮 `attachments[]` 或历史 `chat_history[].attachments[]` 直接取 `file_key`。按返回的 `file_key` 匹配结果，跨工作区或找不到的文件不会出现在结果中；文件属于知识库文档而用户看不到这份文档的，同样不出现（判定同 download-url）。超过 50 MiB 的文件返回空正文和 `file_too_large`。\n\n**图片与 PDF**\n\nSaaS 和自部署均按平台的 MinerU 配置决定是否启用识别。启用后，平台可将 PDF、PNG、JPG、JPEG 的临时下载链接提交给配置的 MinerU 服务，取得 Markdown 正文。同步轮询可能持续约 10 分钟，建议将客户端 HTTP 超时设为 900 秒或更长，并核对服务端和网关的超时设置。\n\n**本地提取**\n\nMinerU 未启用、不支持该格式或解析失败时，平台回退到本地提取。本接口跳过本地 OCR，PDF 只读文字层，纯扫描 PDF 可能返回空正文且不带 `reason`。未超出大小限制的图片未取得文字时返回 `image_parse_skipped`。本地还支持 DOCX、DOC、PPTX、XLSX、XLS、CSV、TXT、MD、MARKDOWN、HTML、HTM、JSON 和 XML。\n\n**结果复用**\n\n平台可按文件键分别缓存本地提取和 MinerU 成功产生的非空正文，限 UTF-8 编码后不超过 1 MiB，缓存期 24 小时。空结果和超限正文不缓存，MinerU 失败后的本地结果不会写入 MinerU 缓存。",
+        "description": "按 `file_key` 同步提取正文。需要当前工作区的用户身份。一次提交 1–20 个文件键。对于同工作区的 Webhook 附件，可从本轮 `attachments[]` 或历史 `chat_history[].attachments[]` 直接取 `file_key`。按返回的 `file_key` 匹配结果，花名册附件、跨工作区或找不到的文件不会出现在结果中；文件属于知识库文档而用户看不到这份文档的，同样不出现（判定同 download-url）。超过 50 MiB 的文件返回空正文和 `file_too_large`。\n\n**图片与 PDF**\n\nSaaS 和自部署均按平台的 MinerU 配置决定是否启用识别。启用后，平台可将 PDF、PNG、JPG、JPEG 的临时下载链接提交给配置的 MinerU 服务，取得 Markdown 正文。同步轮询可能持续约 10 分钟，建议将客户端 HTTP 超时设为 900 秒或更长，并核对服务端和网关的超时设置。\n\n**本地提取**\n\nMinerU 未启用、不支持该格式或解析失败时，平台回退到本地提取。本接口跳过本地 OCR，PDF 只读文字层，纯扫描 PDF 可能返回空正文且不带 `reason`。未超出大小限制的图片未取得文字时返回 `image_parse_skipped`。本地还支持 DOCX、DOC、PPTX、XLSX、XLS、CSV、TXT、MD、MARKDOWN、HTML、HTM、JSON 和 XML。\n\n**结果复用**\n\n平台可按文件键分别缓存本地提取和 MinerU 成功产生的非空正文，限 UTF-8 编码后不超过 1 MiB，缓存期 24 小时。空结果和超限正文不缓存，MinerU 失败后的本地结果不会写入 MinerU 缓存。",
         "operationId": "extractFileContent",
         "requestBody": {
           "required": true,

@@ -5,11 +5,10 @@ emoo 文件走**客户端直传对象存储**模式：
 1. `upload_credentials` 拿凭证 + `file_key` + 统一 `upload` 指令
 2. `upload_to_storage` 把文件二进制按 `upload` 指令直传到对象存储（不经过 emoo 后端）
 3. `confirm` 通知 emoo 上传完成：emoo 先到对象存储核对真实文件，再创建文件
-   元数据并返 24h 下载链接（任一文件不存在或超限则整批拒收）
-4. 调用方把 `file_key` 写入 record 的 FILE 字段（走 kb_table_records 接口，文件
-   须已 confirm 到当前工作区，否则整条写入被拒）
-5. `download_url` 在 confirm 返回的链接过期后刷新
-6. `extract_content` 按 `file_key` 批量提取文本；可解析的内容取决于格式和平台配置，
+   元数据，普通附件返回 24h 下载链接。花名册附件的链接通过成员查询获取。
+4. 把当前工作区已确认的普通文件键写入数据表记录，花名册专用文件键写入成员的 custom_fields。
+5. 普通文件用 `download_url` 刷新链接，花名册附件通过成员查询刷新。
+6. `extract_content` 按普通文件的 `file_key` 批量提取文本；可解析的内容取决于格式和平台配置，
    取不到文本且能归因时带 `reason`（无 `reason` 不等于文件本身无文本）
 
 底层 storage provider（MinIO / OSS / S3 / 其他）由 emoo 后端翻译，调用方零感知。
@@ -74,8 +73,9 @@ class FilesAPI:
         """POST /data/files/upload-credentials — 批量拿上传凭证（1-20 个）。
 
         每个 file 是 FileUploadSpec 或等价 dict（含 file_name / file_size /
-        可选 mime_type），dict 原样透传。凭证 1h 过期。返回与请求同序的
+        可选 mime_type、roster_file），dict 原样透传。凭证 1h 过期。返回与请求同序的
         UploadCredentialsResult。
+        花名册附件须指定 roster_file=True，且当前成员须有 WS_USER EDIT 权限。
 
         emoo 约束：file_size 1 字节 - 100 MB、file_name ≤500 字符、mime_type
         ≤100 字符；越界返回 HTTP 400 validation_error（超 100 MB 也可能以
@@ -93,6 +93,12 @@ class FilesAPI:
         keys = {cred.file_key for cred in creds}
         if len(creds) != len(files) or len(keys) != len(files) or not all(keys):
             raise EmooError("invalid_response", "上传凭证缺失或重复，请检查文件服务", 502)
+        # 旧部署可能忽略 roster_file，阻止将花名册附件直传到普通文件区。
+        if any(
+            item.get("roster_file") and not cred.file_key.startswith("roster_files/")
+            for item, cred in zip(body_files, creds)
+        ):
+            raise EmooError("invalid_response", "未取得花名册专用上传凭证，请检查平台版本", 502)
         return creds
 
     async def confirm(
@@ -102,7 +108,8 @@ class FilesAPI:
         """POST /data/files/confirm — 通知 emoo 直传完成（1-20 个）。
 
         emoo 先到对象存储核对真实文件（只读元信息），通过后创建文件元数据
-        记录并返回每个文件的 24h 下载链接。任一文件在存储里不存在或为空对象
+        记录。普通文件返回 24h 下载链接，花名册附件的 url 为 None。
+        任一文件在存储里不存在或为空对象
         → 4041 file_not_found，真实大小超过 100 MB → 4035 file_too_large：
         两者都在 `EmooError.data["file_keys"]` 带出有问题的 key，**整批拒收、
         不登记任何文件**（已发 file_key 作废，修正后整批重传）。登记的文件
@@ -131,6 +138,7 @@ class FilesAPI:
         file_key 续签，无需转存。文件不存在或不属于当前工作区时按不存在处理。
         文件属于知识库文档、而当前用户看不到那份文档时返回 4042。历史版本的
         文件只给有编辑权的用户，回收站里的只给工作区管理员。
+        花名册附件应通过指定 field_keys 的成员查询刷新链接。
         获取链接不会自动下载文件，也不会覆盖首次审批回调的审计值。
         """
         if not file_key:

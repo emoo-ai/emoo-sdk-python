@@ -42,6 +42,7 @@ _METHODS = {
     "reviseApproval": ["chats.revise_approval"],
     "downloadGeneratedFile": ["chats.download_generated_file"],
     "listWsUsers": ["ws_users.list"],
+    "listWsUserFields": ["ws_users.fields"],
     "createWsUsers": ["ws_users.create"],
     "removeWsUsers": ["ws_users.remove"],
     "enableWsUsers": ["ws_users.enable"],

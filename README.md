@@ -296,6 +296,31 @@ for result in results:
 
 **重置密码会让目标账号在所有工作区的登录会话失效。** 仅限私有化平台和私有化工作区。平台管理员须用本人创建且绑定自己的 API Key，为同一工作区的其他成员调用 `ws_users.reset_password(open_id, new_password=...)`。批量用 `ws_users.batch_reset_password(items=[{"open_id": member_open_id, "new_password": new_password}])`，每批 1 至 100 人，逐人指定新密码，成员不能重复，整批生效。请勿记录请求体、密码或包含原始输入的校验详情。
 
+### 花名册自定义字段
+
+先在花名册配置字段，再用 `ws_users.fields()` 确认部署已支持并取得本工作区的字段定义。查询定义、读写字段和上传附件都需要通讯录编辑权限。查询成员仍需查看权限。示例中的 `city_key` 和 `city_value` 分别取自单选字段的 `field_key` 和选项的 `value`，请按工作区保存这两个稳定标识。
+
+```python
+fields = {f.field_key: f for f in await user.ws_users.fields()}
+city = fields[city_key]
+if city.multiple or not city.options or city_value not in {o.value for o in city.options.options}:
+    raise ValueError("请核对办公地字段和选项")
+
+members = await user.ws_users.batch_get([member_open_id], field_keys=[city_key])
+if not members or members[0].custom_fields is None:
+    raise ValueError("未查到成员或指定字段")
+if members[0].custom_fields[city_key] != city_value:
+    failures = await user.ws_users.update(items=[
+        {"open_id": member_open_id, "custom_fields": {city_key: city_value}},
+    ])
+    if failures:
+        raise ValueError(failures[0].failed_type)
+```
+
+- `list(field_keys=[...])` 和 `batch_get` 均按需查询。未指定时成员的 `custom_fields` 为 `None`，指定时仅返回所选键，未填写的值为 `None`。日期用 `YYYY-MM-DD`，选择字段用选项的 `value`，`multiple=True` 时用列表。
+- `update` 只修改指定的键，非必填项传 `None` 清空。请检查每个失败项，`invalid_custom_fields` 表示该成员的字段或值无效。`create` 另需新增权限，传入 `custom_fields` 时新成员须填全必填项，已有成员保留原资料。
+- 上传附件时用 `kb_files.upload_credentials`，对应的 `FileUploadSpec` 指定 `roster_file=True`。按凭证调用 `upload_to_storage`，再调用 `kb_files.confirm`。确认结果的 `url` 为 `None`，将 `file_key` 写入附件字段，多附件用列表。查询成员时每份附件返回 `file_key`、`name`、`size` 和 5 分钟有效的 `url`。链接到期后重新查询成员。
+
 ### 待办截止时间
 
 `work_items.create`、`work_items.update`、`todos.send`、`messages.push_normal` 和 `messages.push_agent` 可在传入 `due_at` 时指定 `due_has_time`。设为 `True` 表示到点逾期，`False` 表示当天结束后逾期。省略时新版 EMOO 按上海时间推断，零点整视为只有日期，其余视为具体时刻。
@@ -351,7 +376,7 @@ page = await user.chats.query_approval_options(
 
 ## 接口范围
 
-随包契约对应 131 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
+随包契约对应 132 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
 
 支持工作区 SSO 自动开通的部署可在服务端通过 `api.sso_apps` 生成管理员确认链接、开通应用及查询绑定。需要独立 OAuth 应用身份，详见[开通流程](https://github.com/emoo-ai/emoo-sdk-python/blob/main/docs/sso.md#开通工作区-sso-应用)。
 
