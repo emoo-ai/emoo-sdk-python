@@ -6,7 +6,7 @@
 - ws_group（角色）：被 Agent scope 与表权限引用，group_name 在 workspace 内唯一。
 
 特殊语义：
-- `UpdateWsUserFailedItem.failed_type` 包含 `open_id_not_found` 和 `employee_no_exists`，按 str 透传
+- `UpdateWsUserFailedItem.failed_type` 包含 `open_id_not_found`、`employee_no_exists` 和 `invalid_custom_fields`，按 str 透传
   不重复约束（emoo 后端可能扩展）。
 - PATCH 角色的 `group_desc` 三态在 client 层用 UNSET sentinel 处理，types 层不感知。
 - `avatar_url` 是 7 天有效期的签名 URL，不长期存储/缓存；无头像时为空字符串。
@@ -19,8 +19,11 @@ from typing import Any
 
 from pydantic import BaseModel, Field, SecretStr
 
+from ..kb_tables.types import ColumnOptions, ColumnType
+
 __all__ = [
     "WsGroupBrief",
+    "WsUserField",
     "WsUserInfo",
     "CurrentUser",
     "CreateWsUserItem",
@@ -64,11 +67,24 @@ class WsGroupBrief(BaseModel):
     group_desc: str | None = None
 
 
-class WsUserInfo(BaseModel):
+class WsUserField(BaseModel):
+    """工作区花名册字段。按 field_key 关联成员资料，选择项按 value 读写。"""
+
+    field_key: str
+    field_name: str
+    type: ColumnType
+    multiple: bool
+    required: bool
+    order: int
+    options: ColumnOptions | None = None
+
+
+class WsUserInfo(BaseModel, hide_input_in_errors=True):
     """工作区用户。
 
     `ws_username` 缺失时后端按 display_name / username / mobile_num 回退。
     `ws_group_list` / `email` / `mobile_num` / `ext_info` 可能为 None。
+    `custom_fields` 仅含查询指定的字段，未指定时为 None。
     `user_id`（平台全局用户 id）2026-11-24 起可选且标记 deprecated——兼容
     保留，存量代码不炸；对外标识成员一律用 `open_id`，新代码不要读 user_id。
     """
@@ -89,6 +105,7 @@ class WsUserInfo(BaseModel):
     avatar_url: str | None = None
     employee_no: str | None = None
     ext_info: dict[str, Any] | None = None
+    custom_fields: dict[str, Any] | None = Field(default=None, repr=False)
 
 
 class CreateWsUserItem(BaseModel, hide_input_in_errors=True):
@@ -103,6 +120,7 @@ class CreateWsUserItem(BaseModel, hide_input_in_errors=True):
     employee_no: str | None = None
     ws_group_ids: list[int] | None = None
     ext_info: dict[str, Any] | None = None
+    custom_fields: dict[str, Any] | None = Field(default=None, repr=False)
 
 
 class CreateWsUserResult(BaseModel, hide_input_in_errors=True):
@@ -120,19 +138,20 @@ class ResetWsUserPasswordRequest(BaseModel, hide_input_in_errors=True):
     new_password: SecretStr = Field(repr=False)
 
 
-class UpdateWsUserItem(BaseModel):
-    """批量更新用户单条：open_id 必填，ws_username/employee_no/ext_info 可选，工号传空字符串清除。"""
+class UpdateWsUserItem(BaseModel, hide_input_in_errors=True):
+    """open_id 必填。工号传空字符串清除，custom_fields 按键更新，非必填项传 None 清空。"""
 
     open_id: str
     ws_username: str | None = None
     employee_no: str | None = None
     ext_info: dict[str, Any] | None = None
+    custom_fields: dict[str, Any] | None = Field(default=None, repr=False)
 
 
 class UpdateWsUserFailedItem(BaseModel):
     """批量更新失败条目。
 
-    `failed_type` ∈ {open_id_not_found, employee_no_exists}（emoo 后端可能扩展，按 str 透传）。
+    failed_type 包括 open_id_not_found、employee_no_exists 和 invalid_custom_fields。
     """
 
     open_id: str
@@ -170,7 +189,7 @@ class WsGroupInfo(BaseModel):
     avatar_url: str | None = None
 
 
-class UserListResult(BaseModel):
+class UserListResult(BaseModel, hide_input_in_errors=True):
     """用户列表分页结果。"""
 
     total: int

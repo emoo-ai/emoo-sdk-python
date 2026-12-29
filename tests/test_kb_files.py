@@ -91,6 +91,39 @@ async def test_upload_credentials_minimal() -> None:
     await client.close()
 
 
+async def test_mixed_roster_credentials_and_confirmation():
+    key = "roster_files/proof.pdf"
+    roster = FileUploadSpec(file_name="proof.pdf", file_size=20, roster_file=True)
+    ordinary = {"file_name": "report.pdf", "file_size": 102400}
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        credentials = router.post("/open-api/v1/data/files/upload-credentials").respond(json=_envelope([
+            _credentials_result(file_name="proof.pdf", file_size=20, file_key=key), _credentials_result(),
+        ]))
+        confirm = router.post("/open-api/v1/data/files/confirm").respond(json=_envelope([
+            {"file_key": key, "url": None}, {"file_key": "fk_xxx1", "url": STORAGE_URL},
+        ]))
+        uploads = await client.kb_files.upload_credentials([roster, ordinary])
+        assert _body_of(credentials)["files"] == [
+            {"file_name": "proof.pdf", "file_size": 20, "roster_file": True}, ordinary,
+        ]
+        results = await client.kb_files.confirm([
+            FileConfirmSpec(file_key=f.file_key, file_name=f.file_name, file_size=f.file_size)
+            for f in uploads
+        ])
+        assert _body_of(confirm)["files"][0] == {"file_key": key, "file_name": "proof.pdf", "file_size": 20}
+        assert [r.url for r in results] == [None, STORAGE_URL]
+
+
+async def test_roster_upload_stops_if_older_platform_returns_ordinary_key():
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        router.post("/open-api/v1/data/files/upload-credentials").respond(json=_envelope([_credentials_result()]))
+        with pytest.raises(EmooError) as error:
+            await client.kb_files.upload_credentials([
+                {"file_name": "report.pdf", "file_size": 102400, "roster_file": True},
+            ])
+        assert error.value.code == "invalid_response"
+
+
 @pytest.mark.asyncio
 async def test_upload_credentials_dict_and_mime() -> None:
     client = _client()
@@ -396,6 +429,7 @@ async def test_upload_to_storage_post_multipart() -> None:
                 "policy": "POL",
                 "signature": "SIG",
                 "key": "fk_xxx1",
+                "x-oss-forbid-overwrite": "true",
             },
             file_field="file",
         )
@@ -418,6 +452,7 @@ async def test_upload_to_storage_post_multipart() -> None:
         assert b"POL" in body
         assert b"SIG" in body
         assert b"fk_xxx1" in body
+        assert b'name="x-oss-forbid-overwrite"\r\n\r\ntrue' in body
         assert b"file-bytes" in body
 
 

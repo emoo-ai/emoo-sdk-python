@@ -20,6 +20,7 @@ from .types import (
     WsGroupBrief,
     WsGroupInfo,
     WsGroupMemberInfo,
+    WsUserField,
     WsUserInfo,
 )
 
@@ -27,6 +28,7 @@ __all__ = [
     "UsersAPI",
     "GroupsAPI",
     "WsGroupBrief",
+    "WsUserField",
     "WsUserInfo",
     "CurrentUser",
     "CreateWsUserItem",

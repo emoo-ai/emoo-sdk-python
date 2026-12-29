@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "emoo 通讯录 OpenAPI",
-    "version": "1.2.0",
-    "description": "工作区通讯录由两类实体组成：\n\n- **用户（ws_user）**：工作区里的成员，对外统一用 `open_id` 标识。\n- **角色（ws_group）**：用户的分组/权限受众，被 [Agent 管理](openapi_agent.swagger.json)（`scope=specified_ws_groups`）和 [表权限管理](openapi_kb_table_permission.swagger.json)（`audience.user_group_ids`）引用。\n\n典型集成流程：查询用户拿 `open_id` → 创建角色拿 `ws_group_id` → 把 `open_id` 批量加入角色。\n\n**通用约束**：\n- 用户类型 ws_user_type：1=工作区用户、2=管理员、3=拥有者。\n- 用户列表查询需 WS_USER VIEW 权限；批量更新需 WS_USER EDIT 权限。\n- PUT 批量更新用户返回**失败条目数组**（成功时为 `[]`），不会整体回滚——调用方需检查数组是否为空判断全成功。\n- 角色名 group_name 在 workspace 内唯一。\n- **group_desc 清空语义**：更新角色时传 group_desc=null 会被序列化器转为空串（即「清空描述」），不会保留原值。\n- **avatar_url**：头像为 7 天有效期的签名 URL，调用方不应长期存储/缓存；无头像时为空字符串。",
+    "version": "1.3.0",
+    "description": "工作区通讯录由两类实体组成：\n\n- **用户（ws_user）**：工作区里的成员，对外统一用 `open_id` 标识。\n- **角色（ws_group）**：用户的分组/权限受众，被 [Agent 管理](openapi_agent.swagger.json)（`scope=specified_ws_groups`）和 [表权限管理](openapi_kb_table_permission.swagger.json)（`audience.user_group_ids`）引用。\n\n典型集成流程：查询用户拿 `open_id` → 创建角色拿 `ws_group_id` → 把 `open_id` 批量加入角色。\n\n**通用约束**：\n- 用户类型 ws_user_type：1=工作区用户、2=管理员、3=拥有者。\n- 用户列表查询需 WS_USER VIEW 权限；查询花名册字段定义、读写字段值和批量更新用户需 WS_USER EDIT 权限。\n- PUT 批量更新用户返回**失败条目数组**（成功时为 `[]`），不会整体回滚——调用方需检查数组是否为空判断全成功。\n- 角色名 group_name 在 workspace 内唯一。\n- **group_desc 清空语义**：更新角色时传 group_desc=null 会被序列化器转为空串（即「清空描述」），不会保留原值。\n- **avatar_url**：头像为 7 天有效期的签名 URL，调用方不应长期存储/缓存；无头像时为空字符串。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
   "servers": [
@@ -37,6 +37,62 @@
         },
         "required": ["id", "group_name", "workspace_id"]
       },
+      "WsUserField": {
+        "type": "object",
+        "description": "花名册自定义字段。用稳定的 field_key 读写成员资料，字段改名不影响该键。",
+        "properties": {
+          "field_key": { "type": "string", "maxLength": 40 },
+          "field_name": { "type": "string", "maxLength": 200 },
+          "type": { "type": "string", "enum": ["string", "number", "date", "select", "file"] },
+          "multiple": { "type": "boolean", "description": "选择和附件字段为 true 时使用数组。" },
+          "required": { "type": "boolean" },
+          "order": { "type": "integer" },
+          "options": {
+            "type": "object",
+            "nullable": true,
+            "description": "仅 select 有选项。按 value 读写，label 和 color 用于展示。",
+            "properties": {
+              "options": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": { "type": "string", "maxLength": 200 },
+                    "label": { "type": "string", "maxLength": 200 },
+                    "color": { "type": "string", "pattern": "^(#[0-9a-fA-F]{6})?$", "description": "无底色时省略或为空串。" }
+                  },
+                  "required": ["value", "label"]
+                }
+              }
+            },
+            "required": ["options"]
+          }
+        },
+        "required": ["field_key", "field_name", "type", "multiple", "required", "order", "options"]
+      },
+      "WsUserAttachment": {
+        "type": "object",
+        "properties": {
+          "file_key": { "type": "string" },
+          "name": { "type": "string" },
+          "size": { "type": "integer", "description": "文件字节数" },
+          "url": { "type": "string", "description": "5 分钟有效的下载链接，过期后重新查询成员获取。" }
+        },
+        "required": ["file_key", "name", "size", "url"]
+      },
+      "WsUserFieldInputs": {
+        "type": "object",
+        "description": "以 field_key 为键。日期传 YYYY-MM-DD，选择传选项 value，附件传在当前工作区确认过的花名册专用 file_key。multiple=true 时传字符串数组。更新时省略的键保留原值，非必填项传 null 清空。",
+        "additionalProperties": {
+          "oneOf": [
+            { "type": "string", "nullable": true },
+            { "type": "number" },
+            { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+          ]
+        },
+        "example": { "fld_city": "sh", "fld_skills": ["python", "sql"], "fld_file": "roster_files/example.pdf" }
+      },
       "WsUserInfo": {
         "type": "object",
         "description": "工作区用户信息",
@@ -64,7 +120,19 @@
           "mobile_num": { "type": "string", "nullable": true },
           "employee_no": { "type": "string", "nullable": true, "maxLength": 100, "description": "成员工号，未设置时为 null。" },
           "avatar_url": { "type": "string", "description": "头像 URL（7 天有效期签名 URL，无头像为空字符串）" },
-          "ext_info": { "type": "object", "nullable": true, "description": "扩展信息" }
+          "ext_info": { "type": "object", "nullable": true, "description": "扩展信息" },
+          "custom_fields": {
+            "type": "object",
+            "description": "仅指定 field_keys 时返回。每个请求的键均有值，未填写时为 null。选择返回选项 value，附件返回文件对象，multiple=true 时返回数组。",
+            "additionalProperties": {
+              "oneOf": [
+                { "type": "string", "nullable": true },
+                { "type": "number" },
+                { "$ref": "#/components/schemas/WsUserAttachment" },
+                { "type": "array", "items": { "oneOf": [{ "type": "string" }, { "$ref": "#/components/schemas/WsUserAttachment" }] } }
+              ]
+            }
+          }
         },
         "required": ["open_id", "user_id", "is_active", "workspace_id", "ws_user_type"]
       },
@@ -145,7 +213,8 @@
             "initial_password": { "type": "string", "format": "password", "writeOnly": true, "description": "新账号初始密码，至少 6 个字符。已有账号不会改密。" },
             "employee_no": { "type": "string", "nullable": true, "maxLength": 100, "description": "工号在工作区内唯一，允许和本人用户名相同" },
             "ws_group_ids": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "maxItems": 100, "description": "加入工作区时分配的本工作区角色" },
-            "ext_info": { "type": "object", "nullable": true }
+            "ext_info": { "type": "object", "nullable": true },
+            "custom_fields": { "$ref": "#/components/schemas/WsUserFieldInputs" }
           }
         }
       },
@@ -184,7 +253,8 @@
           "open_id": { "type": "string", "description": "用户 open_id（必填，不能为空字符串）" },
           "ws_username": { "type": "string", "nullable": true, "maxLength": 100, "description": "用户名，最长 100 字符，允许空串" },
           "employee_no": { "type": "string", "nullable": true, "maxLength": 100, "description": "成员工号，在当前工作区内唯一。省略或传 null 保留原值，去除首尾空白后为空字符串则清除。" },
-          "ext_info": { "type": "object", "nullable": true, "description": "扩展信息，默认 null" }
+          "ext_info": { "type": "object", "nullable": true, "description": "扩展信息，默认 null" },
+          "custom_fields": { "$ref": "#/components/schemas/WsUserFieldInputs" }
         },
         "required": ["open_id"]
       },
@@ -203,8 +273,8 @@
           "ext_info": { "type": "object", "nullable": true },
           "failed_type": {
             "type": "string",
-            "enum": ["open_id_not_found", "employee_no_exists"],
-            "description": "open_id_not_found 表示当前工作区没有该成员，employee_no_exists 表示工号已被当前工作区其他成员占用或与其他账号登录标识冲突。"
+            "enum": ["open_id_not_found", "employee_no_exists", "invalid_custom_fields"],
+            "description": "open_id_not_found 表示当前工作区没有该成员，employee_no_exists 表示工号已被当前工作区其他成员占用或与其他账号登录标识冲突。invalid_custom_fields 表示花名册字段或取值无效，该成员的本次更新未生效。"
           }
         },
         "required": ["open_id", "failed_type"]
@@ -409,7 +479,7 @@
       "post": {
         "tags": ["用户管理"],
         "summary": "批量添加工作区成员",
-        "description": "需要 WS_USER ADD 权限，指定角色另需 EDIT。SaaS 仅可加入已有账号。平台和工作区均为私有化时可直接建号，不发通知。复用账号时，所有传入的登录标识须与该账号匹配，不切换用户已有的当前工作区。已有成员返回原 open_id，保留资料、密码、角色和启用状态。请求格式错误整批拒绝，业务结果逐项检查。常见条目错误码包括 4007 未注册、4015 标识冲突、4031 角色不存在、4071 成员名额不足、4104 密码缺失或过短、4116 授权名额不足、4225 工号冲突。",
+        "description": "需要 WS_USER ADD 权限，指定角色或传 custom_fields 另需 EDIT。添加新成员时若传 custom_fields，须填写全部必填字段。未传时沿用原流程。SaaS 仅可加入已有账号。平台和工作区均为私有化时可直接建号，不发通知。复用账号时，所有传入的登录标识须与该账号匹配，不切换用户已有的当前工作区。已有成员返回原 open_id，保留资料、密码、角色和启用状态。请求格式错误整批拒绝，业务结果逐项检查。常见条目错误码包括 4007 未注册、4015 标识冲突或花名册字段无效、4031 角色不存在、4071 成员名额不足、4104 密码缺失或过短、4116 授权名额不足、4225 工号冲突。",
         "operationId": "createWsUsers",
         "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
         "requestBody": {
@@ -451,9 +521,11 @@
       "get": {
         "tags": ["用户管理"],
         "summary": "获取工作区用户列表",
-        "description": "分页返回当前工作区下的用户列表，支持关键词搜索。\n\n- 需要 WS_USER VIEW 权限。\n- ws_username 缺失时按 display_name / username / mobile_num 顺序回退。\n- ws_group_list / email / mobile_num / employee_no / ext_info 可能为 null。",
+        "description": "分页返回当前工作区下的用户列表，支持关键词搜索。\n\n- 需要 WS_USER VIEW 权限。指定 field_keys 另需 EDIT，省略时不返回 custom_fields。\n- ws_username 缺失时按 display_name / username / mobile_num 顺序回退。\n- ws_group_list / email / mobile_num / employee_no / ext_info 可能为 null。",
         "operationId": "listWsUsers",
         "parameters": [
+          { "$ref": "#/components/parameters/EmooUserId" },
+          { "name": "field_keys", "in": "query", "required": false, "schema": { "type": "string", "minLength": 1 }, "description": "花名册字段键，多个键用英文逗号分隔，至少一个非空键。", "example": "fld_city,fld_skills" },
           { "name": "keyword", "in": "query", "required": false, "schema": { "type": "string" }, "description": "搜索关键词" },
           { "name": "page_size", "in": "query", "required": false, "schema": { "type": "integer", "default": 50, "minimum": 1, "maximum": 100 }, "description": "每页数量，默认 50，最大 100" },
           { "name": "current_page", "in": "query", "required": false, "schema": { "type": "integer", "default": 1, "minimum": 1 }, "description": "页码，默认 1" }
@@ -484,12 +556,13 @@
               }
             }
           },
+          "403": { "description": "无权限或工作区成员已停用" },
           "401": {
-            "description": "认证失败（4084）或权限不足（403 forbidden）",
+            "description": "认证失败或缺少用户身份",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
           },
           "400": {
-            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：page_size 超出 1-100 范围、page_size / current_page 传非整数。",
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：page_size 超出 1-100 范围、page_size / current_page 传非整数、field_keys 为空或含无效键。",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
           }
         }
@@ -497,15 +570,16 @@
       "put": {
         "tags": ["用户管理"],
         "summary": "批量更新用户信息",
-        "description": "请求体为数组，每个元素更新一个用户。\n\n- 需要 WS_USER EDIT 权限。\n- open_id 必填，ws_username / employee_no / ext_info 可选。\n- **响应 data 是失败条目数组**（含 failed_type），成功时为 `[]`；不会整体回滚，调用方需检查数组是否为空判断全成功。",
+        "description": "请求体为数组，每个元素更新一个用户。\n\n- 需要 WS_USER EDIT 权限。\n- open_id 必填，ws_username / employee_no / ext_info / custom_fields 可选。custom_fields 只更新传入的键，传 null 可清空对应的非必填项。\n- **响应 data 是失败条目数组**（含 failed_type），成功时为 `[]`；不会整体回滚，调用方需检查数组是否为空判断全成功。",
         "operationId": "updateWsUsers",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/UpdateWsUserRequest" },
               "example": [
-                { "open_id": "ou_xxx", "ws_username": "张三", "employee_no": "E001", "ext_info": { "department": "技术部" } },
+                { "open_id": "ou_xxx", "ws_username": "张三", "employee_no": "E001", "ext_info": { "department": "技术部" }, "custom_fields": { "fld_city": "sh", "fld_skills": ["python", "sql"], "fld_date": null } },
                 { "open_id": "ou_other", "employee_no": "E001" },
                 { "open_id": "ou_unknown", "ws_username": "不存在的人" }
               ]
@@ -514,7 +588,7 @@
         },
         "responses": {
           "200": {
-            "description": "成功（code=200）。可能错误码：\n- 4006 workspace_not_found\n- 4084 invalid_open_api_user_id\n\n成员不存在（open_id_not_found）或工号已被占用（employee_no_exists）时，data 中返回对应的失败条目。",
+            "description": "成功（code=200）。可能错误码：\n- 4006 workspace_not_found\n- 4084 invalid_open_api_user_id\n\n成员不存在（open_id_not_found）、工号已被占用（employee_no_exists）或花名册字段校验失败（invalid_custom_fields）时，data 中返回对应的失败条目。",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/UpdateWsUserResponse" },
@@ -537,12 +611,13 @@
               }
             }
           },
+          "403": { "description": "无权限或工作区成员已停用" },
           "401": {
-            "description": "认证失败（4084）或权限不足（403 forbidden）",
+            "description": "认证失败或缺少用户身份",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
           },
           "400": {
-            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：请求体非数组、某条 open_id 缺失或为空串、ws_username 或 employee_no 超过 100 字符。",
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：请求体非数组、某条 open_id 缺失或为空串、ws_username 或 employee_no 超过 100 字符、custom_fields 不是对象。",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
           }
         }
@@ -630,6 +705,42 @@
         }
       }
     },
+    "/ws-user/fields": {
+      "get": {
+        "tags": ["用户管理"],
+        "summary": "查询花名册自定义字段",
+        "description": "需要 WS_USER EDIT 权限。按花名册顺序返回当前工作区的字段定义。用 field_key 查询或修改成员资料，选择字段用 options.options 中的 value。",
+        "operationId": "listWsUserFields",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
+        "responses": {
+          "200": {
+            "description": "成功时 data 为字段定义数组，未配置字段时为空数组。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": { "type": "integer", "example": 200 },
+                    "message": { "type": "string", "example": "success" },
+                    "data": { "type": "array", "items": { "$ref": "#/components/schemas/WsUserField" } }
+                  }
+                },
+                "example": {
+                  "code": 200, "message": "success",
+                  "data": [{
+                    "field_key": "fld_city", "field_name": "办公地", "type": "select",
+                    "multiple": false, "required": false, "order": 1,
+                    "options": { "options": [{ "value": "sh", "label": "上海", "color": "#FF7570" }] }
+                  }]
+                }
+              }
+            }
+          },
+          "401": { "description": "认证失败或缺少用户身份" },
+          "403": { "description": "无权限或工作区成员已停用" }
+        }
+      }
+    },
     "/ws-user/me": {
       "get": {
         "tags": ["用户管理"],
@@ -660,14 +771,25 @@
       "post": {
         "tags": ["用户管理"],
         "summary": "批量按 open_id 查询用户",
-        "description": "一次查询最多 100 个 open_id，返回用户完整信息（结构同列表接口），**按请求顺序**返回。\n\n- 需要 WS_USER VIEW 权限。\n- 查不到 / 不属于当前 workspace 的 open_id **静默省略**，不报错；调用方用「请求集合 - 返回集合」推导缺失项。\n- 重复 open_id 自动去重。\n- ws_group_list 含用户所属角色，可直接用于「用户→角色」反向查询（传单个 open_id 即可）。",
+        "description": "一次查询最多 100 个 open_id，返回用户完整信息（结构同列表接口），**按请求顺序**返回。\n\n- 需要 WS_USER VIEW 权限。指定 field_keys 另需 EDIT，省略时不返回 custom_fields。\n- 查不到 / 不属于当前 workspace 的 open_id **静默省略**，不报错；调用方用「请求集合 - 返回集合」推导缺失项。\n- 重复 open_id 自动去重。\n- ws_group_list 含用户所属角色，可直接用于「用户→角色」反向查询（传单个 open_id 即可）。",
         "operationId": "batchGetWsUsers",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/BatchGetWsUsersRequest" },
-              "example": { "open_ids": ["ou_xxx", "ou_yyy", "ou_unknown"] }
+              "schema": {
+                "allOf": [
+                  { "$ref": "#/components/schemas/BatchGetWsUsersRequest" },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "field_keys": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1, "maxLength": 40 }, "description": "要查询的花名册字段键。" }
+                    }
+                  }
+                ]
+              },
+              "example": { "open_ids": ["ou_xxx", "ou_unknown"], "field_keys": ["fld_city", "fld_date"] }
             }
           }
         },
@@ -688,7 +810,8 @@
                           "ws_user_type": 1, "ws_username": "张三", "employee_no": "E001",
                           "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z",
                           "ws_group_list": [{ "id": 1, "group_name": "技术部", "workspace_id": 1 }],
-                          "email": "zhangsan@example.com", "mobile_num": "13800000001", "avatar_url": "https://cdn.emooai.com/avatar/u1.png?X-Amz-Signature=xxx", "ext_info": null
+                          "email": "zhangsan@example.com", "mobile_num": "13800000001", "avatar_url": "https://cdn.emooai.com/avatar/u1.png?X-Amz-Signature=xxx", "ext_info": null,
+                          "custom_fields": { "fld_city": "sh", "fld_date": null }
                         }
                       ]
                     }
@@ -697,12 +820,13 @@
               }
             }
           },
+          "403": { "description": "无权限或工作区成员已停用" },
           "401": {
-            "description": "认证失败（4084）或权限不足（403 forbidden）",
+            "description": "认证失败或缺少用户身份",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } }
           },
           "400": {
-            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：open_ids 缺失 / 为空数组 / 超过 100 个 / 含空字符串。",
+            "description": "DRF 字段校验失败（HTTP 400，body.code=400 validation_error）。可能场景：open_ids 缺失 / 为空数组 / 超过 100 个 / 含空字符串，field_keys 为空或含无效键。",
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } }
           }
         }

@@ -101,6 +101,7 @@ async def count_for_key(api, workspace_id, keyword):
 先用 `python -m emoo schema createWsUsers` 核对已安装 SDK，确认目标部署支持所需操作。写入前核实授权、工作区 ID 和目标清单。使用绑定有效成员的 API Key，或由可信后端通过 `api.as_user(verified_open_id)` 指定有权限的操作者。禁止用服务身份代替成员。目标成员的 `open_id` 和角色的 `ws_group_id` 只在对应工作区使用。
 
 - `await user.ws_users.create(items=[{"email": member_email}])` 加入已有账号。SaaS 仅支持已有账号。平台和工作区均为私有化时可只传 `username` 和 `initial_password` 建号，无需手机号和邮箱。指定 `ws_group_ids` 另需编辑权限。重试已有成员会保留原资料、密码、角色和状态。
+- 花名册字段读写需要通讯录编辑权限。先用 `await user.ws_users.fields()` 取字段定义，再用 `list` 或 `batch_get` 的 `field_keys=[...]` 只取所需字段。`create`、`update` 的成员项用 `custom_fields={field_key: value}`，更新只改传入的键，非必填项用 `None` 清空。选择传选项的 `value`，附件传 `roster_file=True` 申请且已确认的专用 `file_key`，多值传列表。
 - 新增的批量写入每批 1 至 100 项。添加成员按输入顺序逐项核对 `code`，成功后保存 `open_id`。原有 `ws_users.update` 只返回失败项。以下批量操作均整批生效。
 - `ws_users.disable(open_ids)`、`ws_users.enable(open_ids)` 和 `ws_users.remove(open_ids)` 只影响当前工作区，移出后保留平台账号。角色用 `ws_groups.batch_create`、`ws_groups.batch_update` 和 `ws_groups.batch_delete`。仅移出角色用 `ws_groups.batch_remove_members`，保留成员资格。
 - 私有化重置密码用 `ws_users.reset_password` 或 `ws_users.batch_reset_password`，仅限平台管理员用本人创建且绑定自己的 API Key 操作同一工作区的其他成员，会使目标账号所有工作区的登录会话失效。初始密码和新密码由可信运行环境逐人注入，禁止向助手提供密码或管理员密钥，不记录请求体。禁用、移出、删除和重置前须核实用户明确授权的范围。

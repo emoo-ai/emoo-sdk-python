@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from pydantic import ValidationError
 
 from emoo import Emoo, EmooError, describe
 from emoo.contacts import (
@@ -22,8 +23,10 @@ from emoo.contacts import (
     UserListResult,
     WsGroupInfo,
     WsGroupMemberInfo,
+    WsUserField,
     WsUserInfo,
 )
+from emoo.kb_tables import ColumnOptions, ColumnType
 
 BASE_URL = "https://emoo.test"
 DEFAULT_USER_ID = "ou_test_user"
@@ -115,6 +118,7 @@ async def test_users_list_default_pagination() -> None:
         user: WsUserInfo = result.results[0]
         assert user.open_id == "ou_xxx"
         assert user.ws_user_type == 1
+        assert user.custom_fields is None
     await client.close()
 
 
@@ -167,6 +171,81 @@ async def test_users_list_parses_nested_groups() -> None:
         assert user.ws_group_list is None
         assert user.ext_info == {"dept": "X"}
     await client.close()
+
+
+async def test_roster_fields_reuse_column_types_and_stable_option_values():
+    definitions = [
+        {"field_key": "city", "field_name": "办公地", "type": "select", "multiple": False,
+         "required": True, "order": 1, "options": {"options": [
+             {"value": "sh", "label": "上海"}, {"value": "bj", "label": "北京", "color": ""},
+         ]}},
+        {"field_key": "joined", "field_name": "入职日期", "type": "date", "multiple": False,
+         "required": False, "order": 2, "options": None},
+    ]
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.get("/open-api/v1/ws-user/fields").respond(json=_envelope(definitions))
+        city, joined = await client.ws_users.fields()
+        assert route.calls.last.request.headers["Emoo-User-Id"] == DEFAULT_USER_ID
+        assert isinstance(city, WsUserField) and city.type is ColumnType.SELECT
+        assert isinstance(city.options, ColumnOptions)
+        assert [(o.value, o.label, o.color) for o in city.options.options] == [
+            ("sh", "上海", None), ("bj", "北京", ""),
+        ]
+        assert joined.field_key == "joined" and joined.options is None
+
+
+async def test_roster_field_selection_uses_csv_for_list_and_array_for_batch():
+    fields = {"skills": ["python", "sql"], "joined": None, "proof": [
+        {"file_key": "roster_files/proof", "name": "proof.pdf", "size": 20, "url": "https://temp.test/doc"},
+    ]}
+    keys = list(fields)
+    users = [_ws_user(custom_fields=fields)]
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        page = router.get("/open-api/v1/ws-user").respond(json=_envelope({
+            "total": 1, "page_size": 50, "current_page": 1, "total_pages": 1, "results": users,
+        }))
+        batch = router.post("/open-api/v1/ws-user/batch-get").respond(json=_envelope(users))
+        result = await client.ws_users.list(field_keys=keys)
+        members = await client.ws_users.batch_get(["ou_xxx"], field_keys=keys)
+        assert _query_of(page)["field_keys"] == "skills,joined,proof"
+        assert _body_of(batch) == {"open_ids": ["ou_xxx"], "field_keys": keys}
+        assert members[0].custom_fields == result.results[0].custom_fields == fields
+        assert "https://temp.test/doc" not in repr(result)
+
+
+def test_invalid_roster_page_does_not_expose_field_values_in_error():
+    user = _ws_user(custom_fields={"city": "PRIVATE_CITY"})
+    del user["ws_user_type"]
+    with pytest.raises(ValidationError, match="ws_user_type") as exc:
+        UserListResult.model_validate({
+            "total": 1, "page_size": 50, "current_page": 1, "total_pages": 1, "results": [user],
+        })
+    assert "PRIVATE_CITY" not in str(exc.value)
+
+
+@pytest.mark.parametrize("keys", [[], [""], ["a", " "], ["a,b"], "abc", [None]])
+async def test_reject_invalid_roster_field_keys_before_request(keys):
+    async with _client() as client, respx.mock() as router:
+        with pytest.raises(ValueError, match="field_keys"):
+            await client.ws_users.list(field_keys=keys)
+        with pytest.raises(ValueError, match="field_keys"):
+            await client.ws_users.batch_get(["ou_xxx"], field_keys=keys)
+        assert not router.calls
+
+
+async def test_roster_patch_keeps_nulls_and_reports_invalid_member():
+    rows = [
+        {"open_id": "ou_a", "custom_fields": {"skills": ["python", "sql"], "joined": None,
+                                             "proof": "roster_files/proof", "years": 0}},
+        {"open_id": "ou_b", "custom_fields": {"city": "missing"}},
+    ]
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/ws-user").respond(json=_envelope([
+            {"open_id": "ou_b", "failed_type": "invalid_custom_fields"},
+        ]))
+        failures = await client.ws_users.update(items=[UpdateWsUserItem(**rows[0]), rows[1]])
+        assert _body_of(route) == rows
+        assert [(f.open_id, f.failed_type) for f in failures] == [("ou_b", "invalid_custom_fields")]
 
 
 # --------------------------------------------------------------------------
@@ -498,7 +577,8 @@ async def test_groups_list_members_not_found() -> None:
 
 async def test_create_members_keeps_per_item_results_and_uses_operator_identity():
     first = CreateWsUserItem(username="alice", initial_password="fixture-1", employee_no="E1",
-                             ws_username="Alice", ws_group_ids=[7], ext_info={"team": "A"})
+                             ws_username="Alice", ws_group_ids=[7], ext_info={"team": "A"},
+                             custom_fields={"city": "sh", "joined": "2026-01-01"})
     second = {"email": "member@example.com"}
     results = [{"code": 200, "open_id": "ou_a"}, {"code": 4007, "message": "user_not_found"}]
     async with _client() as client, respx.mock(base_url=BASE_URL) as router:
@@ -507,7 +587,8 @@ async def test_create_members_keeps_per_item_results_and_uses_operator_identity(
         assert route.calls.last.request.headers["Emoo-User-Id"] == DEFAULT_USER_ID
         assert _body_of(route) == [
             {"username": "alice", "initial_password": "fixture-1", "employee_no": "E1",
-             "ws_username": "Alice", "ws_group_ids": [7], "ext_info": {"team": "A"}},
+             "ws_username": "Alice", "ws_group_ids": [7], "ext_info": {"team": "A"},
+             "custom_fields": {"city": "sh", "joined": "2026-01-01"}},
             second,
         ]
         assert added == [CreateWsUserResult(**item) for item in results]
@@ -530,10 +611,11 @@ async def test_member_lifecycle_sends_json_and_preserves_workspace_errors(action
 
 
 @pytest.mark.parametrize("operation", [
+    "listWsUserFields", "listWsUsers", "batchGetWsUsers", "updateWsUsers",
     "createWsUsers", "removeWsUsers", "enableWsUsers", "disableWsUsers",
     "batchCreateWsGroups", "batchUpdateWsGroups", "batchDeleteWsGroups", "batchRemoveWsGroupMembers",
 ])
-async def test_contact_writes_require_member_identity(operation):
+async def test_contact_operations_require_member_identity(operation):
     spec = describe(operation)
     assert spec["components"]["parameters"]["EmooUserId"]["name"] == "Emoo-User-Id"
     async with Emoo(BASE_URL, "client", "secret") as client, respx.mock() as router:

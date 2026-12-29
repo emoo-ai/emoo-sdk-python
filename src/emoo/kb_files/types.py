@@ -50,6 +50,7 @@ class FileUploadSpec(BaseModel):
     file_name: str
     file_size: int
     mime_type: str | None = None
+    roster_file: bool = False
 
 
 class UploadCredentialsResult(BaseModel, hide_input_in_errors=True):
@@ -72,10 +73,10 @@ class FileConfirmSpec(BaseModel):
 
 
 class FileConfirmResult(BaseModel, hide_input_in_errors=True):
-    """确认上传完成的结果（响应 item）。"""
+    """确认上传完成的结果。花名册附件只返回 file_key，url 为 None。"""
 
     file_key: str
-    url: str = Field(repr=False)
+    url: str | None = Field(repr=False)
 
 
 class DownloadUrlResult(BaseModel, hide_input_in_errors=True):
