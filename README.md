@@ -292,6 +292,7 @@ for result in results:
 
 - `ws_users.create` 每次提交 1 至 100 条，单人也传列表。格式错误整批拒绝，业务结果按输入顺序逐项返回。重试已有成员返回原 `open_id`，保留密码、资料、角色和启停状态。原有 `ws_users.update(items=...)` 只返回失败条目。
 - `ws_users.disable(open_ids)`、`enable(open_ids)`、`remove(open_ids)` 每次处理 1 至 100 个成员，整批生效。禁用和移出只影响当前工作区，平台账号保留。禁用后以该成员身份访问此工作区会收到 HTTP 403。
+- `await user.ws_users.list(ws_user_type=2)` 分页查询工作区管理员，不含创建人。传 `1` 查普通成员，传 `3` 查创建人，省略时包含所有类型。可与 `keyword` 组合，`total` 和 `total_pages` 按筛选结果计算。
 - 仅当前工作区创建人可设置管理员。OAuth 用 `await api.as_user(operator_open_id).ws_users.set_admin(member_open_id, is_admin=True)`，API Key 用 `await api.ws_users.set_admin(member_open_id, is_admin=True)`。操作者取自已核验的用户身份或密钥绑定成员，`member_open_id` 指定目标成员。传 `False` 撤销。重复调用结果相同，不影响其他管理员。不能修改创建人，停用成员只能撤销权限。
 - 角色沿用 `ws_groups.create`、`update`、`delete` 和 `batch_get`，也可用 `batch_create(items=...)`、`batch_update(items=...)`、`batch_delete(ws_group_ids)`。批量创建和更新按输入顺序返回角色。更新时每项传唯一的 `ws_group_id`，改名按请求顺序检查重名，省略 `group_desc` 保留描述，传 `None` 或空串清空。用 `batch_remove_members(group_id, open_ids=...)` 移除角色关系，保留工作区成员。以上批量写入每次 1 至 100 项，任一项失败则整批不生效。
 

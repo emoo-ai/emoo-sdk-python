@@ -123,7 +123,8 @@ async def test_users_list_default_pagination() -> None:
 
 
 @pytest.mark.asyncio
-async def test_users_list_with_keyword_and_pagination() -> None:
+@pytest.mark.parametrize("ws_user_type", [None, 1, 2, 3])
+async def test_users_list_with_keyword_and_pagination(ws_user_type) -> None:
     client = _client()
     with respx.mock(base_url=BASE_URL) as router:
         route = router.get("/open-api/v1/ws-user").mock(
@@ -140,10 +141,21 @@ async def test_users_list_with_keyword_and_pagination() -> None:
                 ),
             )
         )
-        await client.ws_users.list(keyword="张", page_size=20, current_page=2)
+        await client.ws_users.list(keyword="张", ws_user_type=ws_user_type, page_size=20, current_page=2)
 
-        query = _query_of(route)
-        assert query == {"keyword": "张", "page_size": "20", "current_page": "2"}
+        expected = {"keyword": "张", "page_size": "20", "current_page": "2"}
+        if ws_user_type is not None:
+            expected["ws_user_type"] = str(ws_user_type)
+        assert _query_of(route) == expected
+    await client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [True, 0, 4, "2,3"])
+async def test_users_list_rejects_invalid_type(value) -> None:
+    client = _client()
+    with respx.mock(), pytest.raises(ValueError, match="ws_user_type"):
+        await client.ws_users.list(ws_user_type=value)
     await client.close()
 
 

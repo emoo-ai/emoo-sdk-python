@@ -126,13 +126,15 @@ class UsersAPI:
         self,
         *,
         keyword: str | None = None,
+        ws_user_type: int | None = None,
         page_size: int = 50,
         current_page: int = 1,
         field_keys: list[str] | None = None,
     ) -> UserListResult:
         """GET /ws-user — 分页返回当前 workspace 用户列表。
 
-        需要 WS_USER VIEW 权限。`keyword` 不传时返回全量分页。
+        需要 WS_USER VIEW 权限。ws_user_type 可与 keyword 组合，先筛选再分页。
+        1 为普通成员，2 为管理员，3 为创建人。不传时包含所有类型。
         指定 field_keys 时另需 WS_USER EDIT 权限，成员的 custom_fields 只含所选字段。
 
         错误码：4006 workspace_not_found；4084 invalid_open_api_user_id。
@@ -143,6 +145,10 @@ class UsersAPI:
         }
         if keyword is not None:
             params["keyword"] = keyword
+        if ws_user_type is not None:
+            if type(ws_user_type) is not int or ws_user_type not in (1, 2, 3):
+                raise ValueError("ws_user_type must be 1, 2 or 3")
+            params["ws_user_type"] = ws_user_type
         if field_keys is not None:
             _require_field_keys(field_keys)
             params["field_keys"] = ",".join(field_keys)

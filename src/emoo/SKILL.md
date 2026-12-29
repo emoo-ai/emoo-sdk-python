@@ -104,6 +104,7 @@ async def count_for_key(api, workspace_id, keyword):
 - 花名册字段读写需要通讯录编辑权限。先用 `await user.ws_users.fields()` 取字段定义，再用 `list` 或 `batch_get` 的 `field_keys=[...]` 只取所需字段。`create`、`update` 的成员项用 `custom_fields={field_key: value}`，更新只改传入的键，非必填项用 `None` 清空。选择传选项的 `value`，附件传 `roster_file=True` 申请且已确认的专用 `file_key`，多值传列表。
 - 新增的批量写入每批 1 至 100 项。添加成员按输入顺序逐项核对 `code`，成功后保存 `open_id`。原有 `ws_users.update` 只返回失败项。以下批量操作均整批生效。
 - `ws_users.disable(open_ids)`、`ws_users.enable(open_ids)` 和 `ws_users.remove(open_ids)` 只影响当前工作区，移出后保留平台账号。角色用 `ws_groups.batch_create`、`ws_groups.batch_update` 和 `ws_groups.batch_delete`。仅移出角色用 `ws_groups.batch_remove_members`，保留成员资格。
+- 用 `await user.ws_users.list(ws_user_type=2)` 分页查询管理员，传 `3` 查创建人，传 `1` 查普通成员。可与 `keyword` 组合。
 - 仅当前工作区创建人可设置管理员。沿用 OAuth 的已核验操作者或 API Key 绑定成员，核实目标和授权范围后用 `ws_users.set_admin(member_open_id, is_admin=True)` 授予权限，传 `False` 撤销。每次只改一人，不能转交工作区。
 - 私有化重置密码用 `ws_users.reset_password` 或 `ws_users.batch_reset_password`，仅限平台管理员用本人创建且绑定自己的 API Key 操作同一工作区的其他成员，会使目标账号所有工作区的登录会话失效。初始密码和新密码由可信运行环境逐人注入，禁止向助手提供密码或管理员密钥，不记录请求体。禁用、移出、删除和重置前须核实用户明确授权的范围。
 
