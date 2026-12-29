@@ -58,7 +58,7 @@ async def test_dispatch_every_public_operation():
             else:
                 route.mock(return_value=ok({"name": name}))
                 caller = api if name in ("addAgentMessage", "getSsoAppBinding", "provisionSsoApp") else user
-                if name in ("setWsUserAdmin", "resetWsUserPassword", "batchResetWsUserPasswords"):
+                if name in ("resetWsUserPassword", "batchResetWsUserPasswords"):
                     caller = key
                 assert await caller.call(name, path=path) == {"name": name}
 

@@ -115,8 +115,6 @@ class Session:
                    params=None, json=None, timeout: float | None = None) -> httpx.Response:
         if self.api_key and user is not None:
             raise ValueError("API Key 已绑定用户")
-        if not self.api_key and path == "/open-api/v1/ws-user/admin":
-            raise ValueError("设置工作区管理员需要当前工作区创建人本人创建且绑定自己的 API Key")
         if not self.api_key and path in {
             "/open-api/v1/ws-user/reset-password", "/open-api/v1/ws-user/batch-reset-password",
         }:

@@ -673,8 +673,9 @@
       "put": {
         "tags": ["用户管理"],
         "summary": "授予或撤销单个成员的工作区管理员权限",
-        "description": "仅限当前工作区创建人使用本人创建且绑定自己的 API Key，需有 WS_USER EDIT 权限。不支持 OAuth 或他人代建的密钥。按 open_id 设置一个成员的管理员身份（WS_ADMIN），重复设置结果相同，其他管理员不受影响。不能修改创建人或转交工作区。工作区成员或平台账号停用时只能撤销。可通过用户列表的 ws_user_type 核对结果，2 为管理员，1 为普通成员。",
+        "description": "操作者必须是当前工作区创建人且有 WS_USER EDIT 权限。OAuth 以 Emoo-User-Id 指定的成员为操作者，API Key 以绑定成员为操作者。请求体 open_id 指定要授予或撤销管理员权限（WS_ADMIN）的另一名成员。重复设置结果相同，其他管理员不受影响。不能修改创建人或转交工作区。工作区成员或平台账号停用时只能撤销。可通过用户列表的 ws_user_type 核对结果，2 为管理员，1 为普通成员。",
         "operationId": "setWsUserAdmin",
+        "parameters": [{ "$ref": "#/components/parameters/EmooUserId" }],
         "requestBody": {
           "required": true,
           "content": {
@@ -688,7 +689,7 @@
           "200": { "description": "code=200 时 data=null。成员不存在或不属于当前工作区返回 4007，给停用成员授权返回 4264。", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmptyDataResponse" } } } },
           "400": { "description": "缺少必填字段、open_id 为空或超过 100 个字符，或 is_admin 不是布尔值", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
           "401": { "description": "认证失败或缺少用户身份" },
-          "403": { "description": "操作者无权、凭证不符合创建人要求或目标为工作区拥有者" }
+          "403": { "description": "操作者不是当前工作区创建人、已停用或无编辑权限，或目标为工作区拥有者" }
         }
       }
     },

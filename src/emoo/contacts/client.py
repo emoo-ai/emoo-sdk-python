@@ -177,7 +177,7 @@ class UsersAPI:
         await self._request("DELETE", _WS_USER_PATH, json={"open_ids": open_ids})
 
     async def set_admin(self, open_id: str, *, is_admin: bool) -> None:
-        """工作区创建人用本人创建并绑定自己的 API Key 授予或撤销单个成员的管理员权限。"""
+        """当前工作区创建人授予或撤销另一名成员的管理员权限。open_id 指定目标成员。"""
         _require_open_ids([open_id], fn="UsersAPI.set_admin")
         if not isinstance(is_admin, bool):
             raise ValueError("UsersAPI.set_admin: is_admin must be a boolean")
