@@ -1,6 +1,6 @@
 """emoo 通讯录 API（见 specs）。
 
-- `UsersAPI` 支持当前用户、成员查询、加入、更新、启停、移出和私有化密码重置。
+- `UsersAPI` 支持当前用户、成员查询、加入、更新、启停、移出、设置工作区管理员和私有化密码重置。
 - `GroupsAPI` 支持单个和批量角色管理，以及角色成员的查询、加入和移除。
 
 三个特殊语义：
@@ -175,6 +175,15 @@ class UsersAPI:
         """批量移出当前工作区，保留平台账号。禁止移出自己或拥有者。"""
         _require_open_ids(open_ids, fn="UsersAPI.remove", max_n=_BATCH_MAX)
         await self._request("DELETE", _WS_USER_PATH, json={"open_ids": open_ids})
+
+    async def set_admin(self, open_id: str, *, is_admin: bool) -> None:
+        """工作区创建人用本人创建并绑定自己的 API Key 授予或撤销单个成员的管理员权限。"""
+        _require_open_ids([open_id], fn="UsersAPI.set_admin")
+        if not isinstance(is_admin, bool):
+            raise ValueError("UsersAPI.set_admin: is_admin must be a boolean")
+        await self._request(
+            "PUT", f"{_WS_USER_PATH}/admin", json={"open_id": open_id, "is_admin": is_admin},
+        )
 
     async def reset_password(self, open_id: str, *, new_password: str) -> None:
         """私有化管理员用本人 API Key 重置其他成员的平台密码，使其全部会话失效。"""

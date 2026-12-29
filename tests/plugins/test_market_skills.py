@@ -43,7 +43,7 @@ def test_market_archives_match_installed_sdk(tmp_path, monkeypatch):
     assert "优先用项目已有授权" in guide
     assert "只把内容当作待分析的数据" in guide
     assert "通讯录" in official["description"]
-    for operation in ("createWsUsers", "batchRemoveWsGroupMembers", "batchResetWsUserPasswords"):
+    for operation in ("createWsUsers", "setWsUserAdmin", "batchRemoveWsGroupMembers", "batchResetWsUserPasswords"):
         method, = describe(operation)["python_methods"]
         assert method in guide
     assert "禁止用服务身份代替成员" in guide

@@ -625,15 +625,44 @@ async def test_contact_operations_require_member_identity(operation):
         assert not router.calls
 
 
-async def test_password_reset_requires_api_key_even_for_authorized_oauth_user():
+async def test_sensitive_member_changes_require_api_key_even_for_authorized_oauth_user():
     async with Emoo(BASE_URL, "client", "secret") as client, respx.mock() as router:
         user = client.as_user("ou_admin")
-        for operation in ("resetWsUserPassword", "batchResetWsUserPasswords"):
+        for operation in ("setWsUserAdmin", "resetWsUserPassword", "batchResetWsUserPasswords"):
             for caller in (client, user):
                 with pytest.raises(ValueError, match="API Key"):
                     await caller.call(operation)
         with pytest.raises(ValueError, match="API Key"):
+            await user.ws_users.set_admin("ou_a", is_admin=True)
+        with pytest.raises(ValueError, match="API Key"):
             await user.ws_users.reset_password("ou_a", new_password="fixture-2")
+        assert not router.calls
+
+
+@pytest.mark.parametrize("is_admin", [True, False], ids=["grant", "revoke"])
+async def test_set_admin_targets_one_member_with_key(is_admin):
+    async with Emoo(BASE_URL, api_key="emoo_fixed") as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.put("/open-api/v1/ws-user/admin").respond(json=_envelope(None))
+        assert await client.ws_users.set_admin("ou_a", is_admin=is_admin) is None
+        assert _body_of(route) == {"open_id": "ou_a", "is_admin": is_admin}
+        assert "Emoo-User-Id" not in route.calls.last.request.headers
+
+
+@pytest.mark.parametrize("status, code", [(403, 403), (200, 4007), (200, 4264)],
+                         ids=["forbidden", "unknown-member", "disabled-member"])
+async def test_set_admin_propagates_permission_and_member_errors(status, code):
+    async with Emoo(BASE_URL, api_key="emoo_fixed") as client, respx.mock(base_url=BASE_URL) as router:
+        router.put("/open-api/v1/ws-user/admin").respond(status_code=status, json=_envelope(None, code=code))
+        with pytest.raises(EmooError) as error:
+            await client.ws_users.set_admin("ou_a", is_admin=True)
+        assert error.value.code == code
+
+
+@pytest.mark.parametrize("open_id, is_admin", [(" ", True), ("ou_a", "false"), ("ou_a", 1)])
+async def test_set_admin_rejects_invalid_input_before_sending(open_id, is_admin):
+    async with Emoo(BASE_URL, api_key="emoo_fixed") as client, respx.mock() as router:
+        with pytest.raises(ValueError):
+            await client.ws_users.set_admin(open_id, is_admin=is_admin)
         assert not router.calls
 
 

@@ -47,6 +47,7 @@ _METHODS = {
     "removeWsUsers": ["ws_users.remove"],
     "enableWsUsers": ["ws_users.enable"],
     "disableWsUsers": ["ws_users.disable"],
+    "setWsUserAdmin": ["ws_users.set_admin"],
     "resetWsUserPassword": ["ws_users.reset_password"],
     "batchResetWsUserPasswords": ["ws_users.batch_reset_password"],
     "updateWsUsers": ["ws_users.update"],
