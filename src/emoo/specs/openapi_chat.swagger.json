@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "emoo 对话能力 OpenAPI",
-    "version": "2.4.0",
-    "description": "AI 对话接口：创建对话、查询对话列表、发送消息、会话管理（历史/改名/删除）、停止生成、消息反馈、工具调用详情、审批卡操作、生成文件下载。\n\n- `POST /chat`：创建对话（可指定标题）\n- `GET /chat`：分页查询对话列表\n- `POST /chat/messages`：发送消息，支持 `stream=true` 走 SSE 流式响应或一次性返回\n- `POST /chat/agent-messages`：Agent 主动推送消息（服务间调用）\n- `GET /chat/{chat_id}/messages`：会话历史消息（二维分组）\n- `PUT /chat/{chat_id}` / `DELETE /chat/{chat_id}` / `POST /chat/batch-delete`：会话改名/删除/批量删除\n- `POST /chat/generation/stop`：停止生成\n- `POST /chat/{chat_id}/messages/{message_id}/feedback`：消息点赞/点踩\n- `GET /chat/messages/{message_id}/tool-calls`：工具调用详情\n- `POST /chat/approvals/{approval_id}/decide` / `revise`：审批卡决策/修订，`POST /chat/approvals/{approval_id}/options` 查询候选项\n- `GET /chat/generated-files/download`：生成文件下载\n\nSSE 事件类型：`status` / `message_id` / `token` / `done` / `error`。",
+    "version": "2.5.0",
+    "description": "AI 对话接口：创建对话、查询对话列表、发送消息、会话管理（历史/改名/删除）、停止生成、消息反馈、工具调用详情、审批卡操作、生成文件下载。\n\n- `POST /chat`：创建对话（可指定标题）\n- `GET /chat`：分页查询对话列表\n- `POST /chat/tasks` 提交问题，立即获取 chat_id 和助手 message_id\n- `GET /chat/messages/{message_id}` 查询状态和最终回答\n- `GET /chat/messages/{message_id}/stream` 订阅回答或从指定游标续接\n- `POST /chat/messages` 已弃用，保留原同步和 SSE 调用方式，计划于新接口正式发布六个月后下线\n- `POST /chat/agent-messages`：Agent 主动推送消息（服务间调用）\n- `GET /chat/{chat_id}/messages`：会话历史消息（二维分组）\n- `PUT /chat/{chat_id}` / `DELETE /chat/{chat_id}` / `POST /chat/batch-delete`：会话改名/删除/批量删除\n- `POST /chat/generation/stop`：停止生成\n- `POST /chat/{chat_id}/messages/{message_id}/feedback`：消息点赞/点踩\n- `GET /chat/messages/{message_id}/tool-calls`：工具调用详情\n- `POST /chat/approvals/{approval_id}/decide` / `revise`：审批卡决策/修订，`POST /chat/approvals/{approval_id}/options` 查询候选项\n- `GET /chat/generated-files/download`：生成文件下载\n\nSSE 事件类型：`status` / `message_id` / `token` / `done` / `error`。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
   "servers": [
@@ -60,6 +60,60 @@
             "properties": { "chat_id": { "type": "integer" } },
             "required": ["chat_id"]
           }
+        }
+      },
+      "CreateChatTaskRequest": {
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+          "query": { "type": "string", "minLength": 1, "description": "用户问题，不能为空或全为空白。" },
+          "chat_id": { "type": "integer", "format": "int64", "nullable": true, "description": "不传或为 null 时创建会话。续聊时传同一用户在当前工作区的会话 ID。" },
+          "file_list": { "type": "array", "nullable": true, "maxItems": 10, "items": { "type": "string" }, "description": "本轮引用的 file_key 列表。" },
+          "ws_agent_key": { "type": "string", "nullable": true, "description": "仅本轮指定智能体，不传或为空时由默认助手回答，不沿用上一轮。" },
+          "web_search": { "type": "boolean", "nullable": true, "description": "本轮是否允许联网。不传或为 null 由模型判断。未开通时传 true 会拒绝提交。第三方智能体不支持指定此参数，执行时可能以 failed 结束。" }
+        }
+      },
+      "ChatTaskErrorResponse": {
+        "allOf": [
+          { "$ref": "#/components/schemas/ErrorResponse" },
+          { "required": ["code"], "properties": { "code": { "not": { "enum": [200] } } } }
+        ]
+      },
+      "CreateChatTaskResponse": {
+        "type": "object",
+        "required": ["code", "message", "data"],
+        "properties": {
+          "code": { "type": "integer", "enum": [200] },
+          "message": { "type": "string", "example": "success" },
+          "data": {
+            "type": "object",
+            "required": ["chat_id", "message_id"],
+            "properties": {
+              "chat_id": { "type": "integer", "format": "int64", "description": "会话 ID，下一轮提问时可复用。" },
+              "message_id": { "type": "integer", "format": "int64", "description": "本轮助手消息 ID，用于查询、订阅和停止生成。" }
+            }
+          }
+        }
+      },
+      "ChatMessageState": {
+        "type": "object",
+        "description": "查询结果与 SSE result 事件使用相同字段。仅可访问本人在当前工作区通过新接口提交的助手消息。",
+        "required": ["chat_id", "message_id", "status", "complete_response", "error_code"],
+        "properties": {
+          "chat_id": { "type": "integer", "format": "int64" },
+          "message_id": { "type": "integer", "format": "int64" },
+          "status": { "type": "string", "enum": ["pending", "running", "success", "failed", "cancelled"], "description": "前两种状态分别表示排队和生成中，后三种为终态。" },
+          "complete_response": { "type": "string", "nullable": true, "description": "仅 success 返回最终正文，文档引用转为标题。其余状态为 null。" },
+          "error_code": { "type": "string", "nullable": true, "description": "失败时可用的错误码，如 4015。无错误码时为 null。" }
+        }
+      },
+      "GetChatMessageResponse": {
+        "type": "object",
+        "required": ["code", "message", "data"],
+        "properties": {
+          "code": { "type": "integer", "enum": [200] },
+          "message": { "type": "string", "example": "success" },
+          "data": { "$ref": "#/components/schemas/ChatMessageState" }
         }
       },
       "AddChatMessageRequest": {
@@ -198,7 +252,7 @@
           "approval": { "allOf": [{ "$ref": "#/components/schemas/ApprovalState" }], "nullable": true, "description": "审批卡状态（结构同 ApprovalState，仅卡片消息有；含 executor_type）" },
           "agent_task_status": { "type": "string", "enum": ["pending", "running", "success", "failed", "cancelled"], "nullable": true, "description": "最新任务状态；无任务的历史消息为 null" },
           "ext_info": { "type": "object", "nullable": true, "description": "扩展信息。交付文件的助手消息带 files 数组，元素为 {file_key, file_name, file_size, mime_type}（不含签名 URL）。审批卡消息带 approval = 卡片快照（fields 字段定义含 candidates 候选范围、顶层 roster 成员名册；成员 id 按发卡声明的 callback_member_id_format 收发，open_id 卡为 open_ids）。" },
-          "results": { "type": "array", "nullable": true, "description": "回答下方的结果卡（仅助手消息，没有结果为 null）。type=file 为生成的文件、改出的 Word/Excel 版本或图片压缩包：{tool_call_id, file_name, file_format, size_bytes, row_count, file_token, delivery_id?, artifact_revision?, version_no?, changes?, image_keys?}；file_token 是下载凭据（GET /chat/generated-files/download 的 token），不是直链；image_keys 仅图片压缩包有（包内图片的文件标识）。type=chart 为用户明确要求图表时的统计数据：{tool_call_id, chart_type, metric_type, metric_field, group_by_field, group_by_interval, chart_title, chart_subtitle, chart_colors, buckets, total_docs, truncated, display_meta, query_scope, query_args}；query_args 是模型传的入参（去掉标题 / 副标题 / 颜色），前端据此判断「同一张图重发」。", "items": { "type": "object" } },
+          "results": { "type": "array", "nullable": true, "description": "回答下方的结果卡（仅助手消息，没有结果为 null）。type=file 为生成的文件、改出的 Word/Excel 版本或图片压缩包：{tool_call_id, file_name, file_format, size_bytes, row_count, file_token, delivery_id?, artifact_revision?, version_no?, changes?, image_keys?}；file_token 是下载凭据（GET /chat/generated-files/download 的 token），不是直链；image_keys 仅图片压缩包有（包内图片的文件标识）。type=chart 为用户明确要求图表时的统计数据：{tool_call_id, chart_type, metric_type, metric_field, group_by_field, group_by_fields?, group_by_interval, chart_title, chart_subtitle, chart_colors, chart_series_field?, chart_stacked?, buckets, total_docs, truncated, display_meta, query_scope, query_args}；按多个字段分组时才有 group_by_fields（各分组字段名），此时 group_by_field 是用「 / 」连接的显示名，buckets 每项另带 keys（各分组字段的取值，顺序同 group_by_fields）；按两个字段分组的柱状图 / 折线图画成一个字段做横轴、另一个分颜色：用户指定了画法时才有 chart_series_field（分颜色的那个分组字段）和 chart_stacked（true = 堆叠柱状图），没有时日期字段做横轴、都不是日期时排在前面的做横轴；query_args 是模型传的入参（去掉标题 / 副标题 / 颜色），前端据此判断「同一张图重发」，其中 group_by_field 现在是字段名数组（只按一个字段时也是；此前生成的记录里是单个字段名字符串，两种都要能读）。", "items": { "type": "object" } },
           "created_at": { "type": "string", "format": "date-time", "nullable": true }
         }
       },
@@ -510,10 +564,93 @@
         }
       }
     },
+    "/chat/tasks": {
+      "post": {
+        "tags": ["对话能力"],
+        "summary": "提交对话任务",
+        "operationId": "createChatTask",
+        "description": "创建本轮消息并提交后台生成任务，立即返回会话 ID 和助手消息 ID。无需等待回答，不接受 stream 或 async。后续用 message_id 查询或订阅，断线不要重新提交问题。沿用对话接口的用户身份要求。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateChatTaskRequest" },
+              "example": { "query": "请总结这份文档", "file_list": ["fk_xxx"], "web_search": false }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "code=200 表示受理成功。业务错误包括 4015 参数不支持或联网未启用、4045 会话不可访问、4092 智能体不可用、4177 同一会话已有任务在执行。请先处理已有任务。",
+            "content": {
+              "application/json": {
+                "schema": { "oneOf": [{ "$ref": "#/components/schemas/CreateChatTaskResponse" }, { "$ref": "#/components/schemas/ChatTaskErrorResponse" }] },
+                "example": { "code": 200, "message": "success", "data": { "chat_id": 123, "message_id": 456 } }
+              }
+            }
+          },
+          "400": { "description": "请求字段校验失败", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" } } } },
+          "403": { "description": "无访问权限或成员已禁用", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "401": { "description": "缺少有效用户身份", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } } }
+        }
+      }
+    },
+    "/chat/messages/{message_id}": {
+      "get": {
+        "tags": ["对话能力"],
+        "summary": "查询对话任务状态和最终回答",
+        "operationId": "getChatMessage",
+        "description": "使用提交任务时返回的助手消息 ID。排队或生成中可稍后再查，成功、失败或取消后停止轮询。不会再次发起生成。",
+        "parameters": [
+          { "name": "message_id", "in": "path", "required": true, "description": "助手消息 ID", "schema": { "type": "integer", "format": "int64" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "code=200 表示查询成功，生成是否成功取决于 data.status。消息不存在或不可访问返回 4048。",
+            "content": {
+              "application/json": {
+                "schema": { "oneOf": [{ "$ref": "#/components/schemas/GetChatMessageResponse" }, { "$ref": "#/components/schemas/ChatTaskErrorResponse" }] },
+                "example": { "code": 200, "message": "success", "data": { "chat_id": 123, "message_id": 456, "status": "success", "complete_response": "文档摘要", "error_code": null } }
+              }
+            }
+          },
+          "403": { "description": "无访问权限或成员已禁用", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "401": { "description": "缺少有效用户身份", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } } }
+        }
+      }
+    },
+    "/chat/messages/{message_id}/stream": {
+      "get": {
+        "tags": ["对话能力"],
+        "summary": "订阅或续接对话任务的 SSE",
+        "operationId": "streamChatMessage",
+        "description": "首次订阅不传 after。已有进度时先用 snapshot.content 和 snapshot.status 替换本地展示，再追加 token、更新 status。保存已应用帧的 event_id，断线后用 after 继续，游标不保证连续。丢失本地内容时不传 after 重新订阅。断开连接不取消生成。\n\nresult 是最终的 ChatMessageState，与查询接口 data 一致，应以其中的完整回答替换临时正文。订阅时已结束的任务会直接返回 result。收到 stream_unavailable=true 或未收到 result 就断开时，可查询消息状态和最终结果，无需重新提交。error 表示流处理错误。done=true 只代表流结束，不代表任务成功。忽略以冒号开头的心跳注释。",
+        "parameters": [
+          { "name": "message_id", "in": "path", "required": true, "description": "助手消息 ID", "schema": { "type": "integer", "format": "int64" } },
+          { "name": "after", "in": "query", "description": "该消息上一次已处理的 event_id，只传一次。只接收该游标之后的增量。", "schema": { "type": "string", "pattern": "^[1-9][0-9]{0,18}-0$", "example": "17-0" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功时返回 SSE，每帧 data 为 JSON。开流前校验失败则返回 JSON，4015 表示游标格式错误，4048 表示消息不存在或不可访问。",
+            "content": {
+              "text/event-stream": {
+                "schema": { "type": "string" },
+                "example": "data: {\"status\":\"开始连接\"}\n\ndata: {\"event_id\":\"17-0\",\"snapshot\":{\"content\":\"文档\",\"status\":\"生成中\"}}\n\ndata: {\"event_id\":\"18-0\",\"token\":\"摘要\"}\n\ndata: {\"result\":{\"chat_id\":123,\"message_id\":456,\"status\":\"success\",\"complete_response\":\"文档摘要\",\"error_code\":null}}\n\ndata: {\"done\":true}\n\n"
+              },
+              "application/json": { "schema": { "$ref": "#/components/schemas/ChatTaskErrorResponse" } }
+            }
+          },
+          "403": { "description": "无访问权限或成员已禁用", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } } },
+          "401": { "description": "缺少有效用户身份", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UnauthorizedResponse" } } } }
+        }
+      }
+    },
     "/chat/messages": {
-      "post": {        "tags": ["对话能力"],
-        "summary": "发送对话消息",
-        "description": "发送用户问题，返回 AI 回答。支持两种返回模式：\n\n- `stream=false`（默认）：HTTP 一次性返回 `{chat_id, complete_response, message_id}`\n- `stream=true`：返回 SSE 流，事件类型 `status` / `message_id` / `token` / `done` / `error`\n\n- `chat_id` 不传则自动创建新对话。\n- `file_list` 最多 10 个 file_key。\n- `ws_agent_key` 指定本轮由哪个智能体回答，每轮单独生效；不传则由默认助手回答，不会自动转给其他智能体，需要连续由同一智能体回答时每轮都要传。不存在或不属于当前 OAuth Client 工作区 → 4092 invalid_open_api_ws_agent_key。\n- `web_search` 控制本轮联网：`true` 允许、`false` 禁止、不传沿用现状。工作区或平台总开关未启用联网搜索时传 `true` → 4015 invalid_params（data.reason=web_search_not_enabled）；`ws_agent_key` 指定的是第三方智能体时，传 `true` 或 `false` 都 → 4015（data.reason=web_search_unsupported_by_agent），因为那一轮不由我们决定联网与否。",
+      "post": {
+        "tags": ["对话能力"],
+        "deprecated": true,
+        "summary": "发送对话消息（已弃用）",
+        "description": "已弃用，计划于新接口正式发布六个月后下线。迁移时将原请求去掉 `stream` 后提交到 `POST /chat/tasks`，用返回的助手 `message_id` 调用 `GET /chat/messages/{message_id}` 查询结果，或调用 `GET /chat/messages/{message_id}/stream` 接收 SSE。旧接口在过渡期仍按原方式返回。\n\n支持两种返回模式：\n\n- `stream=false`（默认）：HTTP 一次性返回 `{chat_id, complete_response, message_id}`\n- `stream=true`：返回 SSE 流，事件类型 `status` / `message_id` / `token` / `done` / `error`\n\n- `chat_id` 不传则自动创建新对话。\n- `file_list` 最多 10 个 file_key。\n- `ws_agent_key` 指定本轮由哪个智能体回答，每轮单独生效；不传则由默认助手回答，不会自动转给其他智能体，需要连续由同一智能体回答时每轮都要传。不存在或不属于当前 OAuth Client 工作区 → 4092 invalid_open_api_ws_agent_key。\n- `web_search` 控制本轮联网：`true` 允许、`false` 禁止、不传沿用现状。工作区或平台总开关未启用联网搜索时传 `true` → 4015 invalid_params（data.reason=web_search_not_enabled）；`ws_agent_key` 指定的是第三方智能体时，传 `true` 或 `false` 都 → 4015（data.reason=web_search_unsupported_by_agent），因为那一轮不由我们决定联网与否。",
         "operationId": "addChatMessage",
         "requestBody": {
           "required": true,

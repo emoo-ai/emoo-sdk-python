@@ -50,6 +50,10 @@ async def test_dispatch_every_public_operation():
                 with pytest.raises(ValueError):
                     await api.call(name)
                 continue
+            if name == "streamChatMessage":
+                with pytest.raises(ValueError, match="chats.stream_message_events"):
+                    await user.call(name, path=path)
+                continue
             url = V1 + spec["path"].format(**path)
             route = router.route(method=spec["method"], url=url)
             if name == "downloadGeneratedFile":

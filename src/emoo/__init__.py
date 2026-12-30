@@ -81,6 +81,8 @@ class OpenAPI:
             raise ValueError("SDK 自动获取凭证，无需手动取 token")
         if operation == "downloadGeneratedFile":
             return await self.chats.download_generated_file(**(query or {}))
+        if operation == "streamChatMessage":
+            raise ValueError("订阅对话消息请使用 chats.stream_message_events()")
         if operation == "addChatMessage":
             if body and body.get("stream"):
                 raise ValueError("流式对话请使用 chats.stream_message()")

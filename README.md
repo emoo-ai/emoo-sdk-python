@@ -215,7 +215,7 @@ print(receipt["updated_count"])
 | 智能体、对话、快捷方式 | agents、chats、shortcuts |
 | 企业微信群 | wecom |
 
-需要全部字段时，使用 `python -m emoo schema listRecords` 查看单个操作的请求、响应和对应的 `python_methods`。也可按 operationId 调用。普通接口返回解包后的 data，传参保留服务端字段名。令牌由 SDK 管理。流式对话使用 `chats.stream_message`，提前停止消费时用 `contextlib.aclosing` 关闭流。生成文件下载返回包含内容和文件名的对象。
+需要全部字段时，使用 `python -m emoo schema listRecords` 查看单个操作的请求、响应和对应的 `python_methods`。也可按 operationId 调用普通接口，返回解包后的 data，传参保留服务端字段名。令牌由 SDK 管理。流式对话使用 `chats.stream_message_events`。生成文件下载返回包含内容和文件名的对象。
 
 ```python
 rows = await user.call("listRecords", body={"table_name": "采购订单"})
@@ -343,6 +343,52 @@ await user.work_items.update(item["id"], due_at=midnight, due_has_time=False)
 - `list_sent` 和 `list_sent_recipients` 返回的纯日期为 `date`，具体时间为 `datetime`（包括午夜），无截止时间为 `None`。无时区的时间按上海时间解读。
 - 新版 `work_items.statistic()` 的逾期、今日到期和未来三天到期互不重叠。旧版不返回逾期数时，`work_item_overdue_count` 为 `None`，与明确返回的 `0` 区分。对接旧版时请省略 `due_has_time`，直发只传日期。
 
+### 提交对话任务和续接回答
+
+用用户身份提交一次问题，保存返回的 `chat_id` 和回答的 `message_id`。继续同一对话时传入 `chat_id`，若上一轮仍在生成会收到 `4177`。创建任务无需传 `stream` 或 `async`。
+
+```python
+task = await user.chats.create_task("出差可以报销哪些费用？", web_search=False)
+message = await user.chats.get_message(task.message_id)
+```
+
+`pending` 和 `running` 表示仍在处理，稍后可按同一 `message_id` 再查。只有 `success` 才返回完整的 `complete_response`。其余状态此字段为 `None`。`failed` 时可查看 `error_code`（可能为 `None`），`cancelled` 表示已取消。第三方智能体不支持的联网设置可能在受理后失败。
+
+需要实时展示时，直接订阅这条回答。断线后保留显示内容和最后处理的 `event_id`，将它作为 `after` 再次订阅同一条消息。若本地内容丢失，省略 `after` 重新订阅。提前退出用 `aclosing` 关闭连接。
+
+```python
+import json
+from contextlib import aclosing
+from emoo.chats import ChatMessageState
+
+after = None
+text = progress = ""
+result = None
+async with aclosing(user.chats.stream_message_events(task.message_id, after=after)) as events:
+    async for event in events:
+        if event.event == "snapshot":
+            snapshot = json.loads(event.data)
+            text, progress = snapshot["content"], snapshot["status"]
+        elif event.event == "token":
+            text += event.data
+        elif event.event == "status":
+            progress = event.data
+        elif event.event == "result":
+            result = ChatMessageState.model_validate_json(event.data)
+            break
+        elif event.event in ("stream_unavailable", "error", "done"):
+            break
+        if event.event_id is not None:
+            after = event.event_id
+
+if result is None:
+    result = await user.chats.get_message(task.message_id)
+```
+
+`snapshot` 整体替换当前内容和进度。`result` 可直接到达，以其中的状态和完整回答为准。`done` 只表示连接结束。若收到 `stream_unavailable`，改为定期查询 `get_message`，避免重复提交。需要主动停止生成时调用 `await user.chats.stop_generation(task.message_id)`。
+
+**旧接口已弃用（deprecated）。** `chats.send_message` 和 `chats.stream_message` 仍按原方式调用 `POST /chat/messages`。该接口将在对话任务接口正式发布六个月后下线。请先确认目标部署已支持对话任务，再将两种调用分别迁移到提交后查询或订阅。
+
 ### 智能体审批和生成文件
 
 审批卡的 `date` 值用 `YYYY-MM-DD`。新版支持顶层 `datetime` 字段，值用 `YYYY-MM-DD HH:mm`（如 `2026-12-10 15:30`），表格列不能使用 `datetime`。SDK 原样传递这些字符串。兼容旧版时请使用 `date`。
@@ -378,7 +424,7 @@ page = await user.chats.query_approval_options(
 
 ## 接口范围
 
-随包契约对应 132 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
+随包契约对应 136 个公开操作，含自动换令牌。目录项保留文档来源与服务端返回的权限标记，缺失时为 None。快捷方式可传 icon_url，更新时省略保留原图，空字符串清除。成员工号 employee_no 同样支持省略、设置和清除，批量更新要检查重复工号等失败项。
 
 支持工作区 SSO 自动开通的部署可在服务端通过 `api.sso_apps` 生成管理员确认链接、开通应用及查询绑定。需要独立 OAuth 应用身份，详见[开通流程](https://github.com/emoo-ai/emoo-sdk-python/blob/main/docs/sso.md#开通工作区-sso-应用)。
 
