@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "emoo 对话能力 OpenAPI",
-    "version": "2.5.0",
-    "description": "AI 对话接口：创建对话、查询对话列表、发送消息、会话管理（历史/改名/删除）、停止生成、消息反馈、工具调用详情、审批卡操作、生成文件下载。\n\n- `POST /chat`：创建对话（可指定标题）\n- `GET /chat`：分页查询对话列表\n- `POST /chat/tasks` 提交问题，立即获取 chat_id 和助手 message_id\n- `GET /chat/messages/{message_id}` 查询状态和最终回答\n- `GET /chat/messages/{message_id}/stream` 订阅回答或从指定游标续接\n- `POST /chat/messages` 已弃用，保留原同步和 SSE 调用方式，计划于新接口正式发布六个月后下线\n- `POST /chat/agent-messages`：Agent 主动推送消息（服务间调用）\n- `GET /chat/{chat_id}/messages`：会话历史消息（二维分组）\n- `PUT /chat/{chat_id}` / `DELETE /chat/{chat_id}` / `POST /chat/batch-delete`：会话改名/删除/批量删除\n- `POST /chat/generation/stop`：停止生成\n- `POST /chat/{chat_id}/messages/{message_id}/feedback`：消息点赞/点踩\n- `GET /chat/messages/{message_id}/tool-calls`：工具调用详情\n- `POST /chat/approvals/{approval_id}/decide` / `revise`：审批卡决策/修订，`POST /chat/approvals/{approval_id}/options` 查询候选项\n- `GET /chat/generated-files/download`：生成文件下载\n\nSSE 事件类型：`status` / `message_id` / `token` / `done` / `error`。",
+    "version": "2.6.0",
+    "description": "AI 对话接口：创建对话、查询对话列表、发送消息、会话管理（历史/改名/删除）、停止生成、消息反馈、工具调用详情、审批卡操作、生成文件下载。\n\n- `POST /chat`：创建对话（可指定标题）\n- `GET /chat`：分页查询对话列表\n- `POST /chat/tasks` 提交问题，立即获取 chat_id 和助手 message_id\n- `GET /chat/messages/{message_id}` 查询状态和最终回答\n- `GET /chat/messages/{message_id}/stream` 订阅回答或从指定游标续接\n- `POST /chat/messages` 已弃用，保留原同步和 SSE 调用方式，计划于新接口正式发布六个月后下线\n- `POST /chat/agent-messages`：Agent 主动推送消息（服务间调用）\n- `GET /chat/{chat_id}/messages`：会话历史消息（二维分组）\n- `PUT /chat/{chat_id}` / `DELETE /chat/{chat_id}` / `POST /chat/batch-delete`：会话改名/删除/批量删除\n- `POST /chat/generation/stop`：停止生成\n- `POST /chat/{chat_id}/messages/{message_id}/feedback`：消息点赞/点踩\n- `GET /chat/messages/{message_id}/tool-calls`：工具调用详情\n- `POST /chat/approvals/{approval_id}/decide` / `revise`：审批卡决策/修订，`POST /chat/approvals/{approval_id}/options` 查询候选项\n- `GET /chat/generated-files/download`：生成文件下载\n\n新接口 SSE 用 `snapshot` 恢复进度、`status` 和 `token` 展示增量、`result` 表示最终结果。`stream_unavailable` 时改用查询。旧接口的 SSE 事件为 `status` / `message_id` / `token` / `done` / `error`。",
     "contact": { "name": "emoo", "url": "https://open.emooai.com" }
   },
   "servers": [
@@ -67,6 +67,7 @@
         "required": ["query"],
         "properties": {
           "query": { "type": "string", "minLength": 1, "description": "用户问题，不能为空或全为空白。" },
+          "client_request_id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "可选提交幂等键，去除首尾空白后不能为空，区分大小写。首次提交前生成并保存，推荐 UUID。未收到响应时，同工作区、同用户、同一 OAuth 客户端或 API Key 用相同参数和此 ID 重试，原任务记录存在期间返回原 chat_id 和 message_id，不再次生成。相同 ID 更改参数返回 4015。新一轮或主动重做请换新 ID。省略时不按请求去重。" },
           "chat_id": { "type": "integer", "format": "int64", "nullable": true, "description": "不传或为 null 时创建会话。续聊时传同一用户在当前工作区的会话 ID。" },
           "file_list": { "type": "array", "nullable": true, "maxItems": 10, "items": { "type": "string" }, "description": "本轮引用的 file_key 列表。" },
           "ws_agent_key": { "type": "string", "nullable": true, "description": "仅本轮指定智能体，不传或为空时由默认助手回答，不沿用上一轮。" },
@@ -569,19 +570,19 @@
         "tags": ["对话能力"],
         "summary": "提交对话任务",
         "operationId": "createChatTask",
-        "description": "创建本轮消息并提交后台生成任务，立即返回会话 ID 和助手消息 ID。无需等待回答，不接受 stream 或 async。后续用 message_id 查询或订阅，断线不要重新提交问题。沿用对话接口的用户身份要求。",
+        "description": "创建本轮消息并提交后台生成任务，立即返回会话 ID 和助手消息 ID。无需等待回答，不接受 stream 或 async。首次提交未收到响应时，若已传 client_request_id，可用原请求 ID 和相同参数重试。拿到 message_id 后用它查询或订阅，断线无需重新提交。沿用对话接口的用户身份要求。",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/CreateChatTaskRequest" },
-              "example": { "query": "请总结这份文档", "file_list": ["fk_xxx"], "web_search": false }
+              "example": { "query": "请总结这份文档", "client_request_id": "53bcf5ca-708e-49b1-960e-a138526c66c0", "file_list": ["fk_xxx"], "web_search": false }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "code=200 表示受理成功。业务错误包括 4015 参数不支持或联网未启用、4045 会话不可访问、4092 智能体不可用、4177 同一会话已有任务在执行。请先处理已有任务。",
+            "description": "code=200 表示受理成功。业务错误包括 4015 同一 client_request_id 的提交参数不一致（data.reason=client_request_id_conflict）、参数不支持或联网未启用、4045 会话不可访问、4092 智能体不可用、4177 同一会话已有任务在执行。请先处理已有任务。",
             "content": {
               "application/json": {
                 "schema": { "oneOf": [{ "$ref": "#/components/schemas/CreateChatTaskResponse" }, { "$ref": "#/components/schemas/ChatTaskErrorResponse" }] },

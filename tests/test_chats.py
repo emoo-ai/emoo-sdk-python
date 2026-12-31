@@ -217,6 +217,7 @@ async def test_create_title_validation_error() -> None:
 
 @pytest.mark.parametrize("options", [
     pytest.param({}, id="new-chat"),
+    pytest.param({"client_request_id": None}, id="omit-null-request-id"),
     pytest.param({"chat_id": 123, "file_list": ["doc"], "web_search": False}, id="continue"),
     pytest.param({"ws_agent_key": "agent"}, id="agent"),
     pytest.param({"web_search": True}, id="web-search"),
@@ -228,16 +229,38 @@ async def test_create_task(options) -> None:
         )
         task = await client.chats.create_task("你好", **options)
         assert task == ChatTask(chat_id=123, message_id=456)
-        assert _body_of(create) == {"query": "你好", **options}
+        expected = {k: v for k, v in options.items() if v is not None}
+        assert _body_of(create) == {"query": "你好", **expected}
         assert create.calls.last.request.headers["Emoo-User-Id"] == DEFAULT_USER_ID
 
 
-async def test_create_task_does_not_retry_busy_chat() -> None:
+async def test_create_task_caller_reuses_request_id_after_disconnect() -> None:
     async with _client() as client, respx.mock(base_url=BASE_URL) as router:
-        create = router.post("/open-api/v1/chat/tasks").respond(json={"code": 4177, "data": None})
+        create = router.post("/open-api/v1/chat/tasks").mock(side_effect=[
+            httpx.ReadError("interrupted"),
+            httpx.Response(200, json=_envelope({"chat_id": 123, "message_id": 456})),
+        ])
+        options = {"client_request_id": "Req-1", "web_search": False}
+        with pytest.raises(httpx.ReadError):
+            await client.chats.create_task("你好", **options)
+        assert create.call_count == 1
+        task = await client.chats.create_task("你好", **options)
+        assert task == ChatTask(chat_id=123, message_id=456)
+        assert create.call_count == 2
+        for call in create.calls:
+            assert json.loads(call.request.content) == {"query": "你好", **options}
+
+
+@pytest.mark.parametrize("options,code", [
+    pytest.param({"chat_id": 123}, 4177, id="busy-chat"),
+    pytest.param({"client_request_id": "Req-1"}, 4015, id="request-id-conflict"),
+])
+async def test_create_task_does_not_retry_business_error(options, code) -> None:
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        create = router.post("/open-api/v1/chat/tasks").respond(json={"code": code, "data": None})
         with pytest.raises(EmooError) as exc:
-            await client.chats.create_task("你好", chat_id=123)
-        assert exc.value.code == 4177 and create.call_count == 1
+            await client.chats.create_task("你好", **options)
+        assert exc.value.code == code and create.call_count == 1
 
 
 @pytest.mark.parametrize("status,answer,error", [
