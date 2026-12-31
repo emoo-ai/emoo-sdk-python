@@ -446,10 +446,14 @@ class ChatsAPI:
         file_list: list[str] | None = None,
         ws_agent_key: str | None = None,
         web_search: bool | None = None,
+        client_request_id: str | None = None,
     ) -> ChatTask:
         """POST /chat/tasks — 提交一轮对话，受理后立即返回 chat_id 和 message_id。
 
-        省略 chat_id 会新建对话。同一对话已有任务在生成时返回 4177。
+        省略 chat_id 会新建对话。同一对话上一轮仍在生成时提交新一轮返回 4177。
+        如需断线重试，首次提交前生成并保存 client_request_id。原任务记录存在时，
+        同一工作区、用户和 OAuth 客户端或 API Key 用相同参数重试会返回原 ID。
+        同一请求 ID 换用不同参数会返回 4015。SDK 不自动生成请求 ID 或重试。
         ws_agent_key 和 web_search 只对本轮生效。第三方智能体不支持的联网
         设置可能在受理后失败，需查询或订阅最终状态。
         """
@@ -460,6 +464,8 @@ class ChatsAPI:
             ws_agent_key=ws_agent_key,
             web_search=web_search,
         )
+        if client_request_id is not None:
+            body["client_request_id"] = client_request_id
         raw = await self._request("POST", f"{_CHAT_PATH}/tasks", json=body)
         return ChatTask.model_validate(raw)
 

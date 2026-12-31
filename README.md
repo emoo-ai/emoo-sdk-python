@@ -352,6 +352,10 @@ task = await user.chats.create_task("出差可以报销哪些费用？", web_sea
 message = await user.chats.get_message(task.message_id)
 ```
 
+**首次提交还没收到响应就断线**时，只有事先传了请求 ID 才能按 ID 重试。先确认目标部署支持 `client_request_id`，在首次发送前为本轮生成并保存唯一的 `request_id`（例如 `str(uuid.uuid4())`），首次和重试都调用 `await user.chats.create_task(query, client_request_id=request_id)`。服务端去除首尾空白后要求 1–128 个字符，区分大小写。SDK 不自动生成 ID，也不自动重试。
+
+在同一工作区，以同一用户和同一个 OAuth 客户端或 API Key 重试，保持问题及所有参数不变。只要原任务记录仍在，即使任务已失败或取消，也会返回原 `chat_id` 和 `message_id`。同一请求 ID 搭配不同参数会抛出 `EmooError`（`code=4015`）。要实际发起新一轮，请换用新的请求 ID。
+
 `pending` 和 `running` 表示仍在处理，稍后可按同一 `message_id` 再查。只有 `success` 才返回完整的 `complete_response`。其余状态此字段为 `None`。`failed` 时可查看 `error_code`（可能为 `None`），`cancelled` 表示已取消。第三方智能体不支持的联网设置可能在受理后失败。
 
 需要实时展示时，直接订阅这条回答。断线后保留显示内容和最后处理的 `event_id`，将它作为 `after` 再次订阅同一条消息。若本地内容丢失，省略 `after` 重新订阅。提前退出用 `aclosing` 关闭连接。
