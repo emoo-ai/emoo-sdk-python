@@ -289,6 +289,32 @@ async def test_stream_message_events_resume_from_snapshot() -> None:
         assert events[3].data == "true"
 
 
+async def test_stream_message_events_preserves_unicode_separators_across_chunks() -> None:
+    text = "第一行\u2028第二行\u2029第三行\u0085第四行"
+    snapshot = {"content": text, "status": "生成中"}
+    result = dict(chat_id=123, message_id=456, status="success", complete_response=text, error_code=None)
+    body = (
+        f'data: {json.dumps({"snapshot": snapshot, "event_id": "17-0"}, ensure_ascii=False)}\r\n\r\n'
+        f'data: {json.dumps({"token": text, "event_id": "18-0"}, ensure_ascii=False)}\n\n'
+        f'data: {json.dumps({"result": result}, ensure_ascii=False)}\r\r'
+    )
+
+    async def chunks():
+        # UTF-8 字符和 CRLF 都可能跨网络分块。
+        for byte in body.encode():
+            yield bytes([byte])
+
+    response = httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=chunks())
+    chats = ChatsAPI(None, AsyncMock(return_value=response))
+    events = [e async for e in chats.stream_message_events(456)]
+    assert [(e.event, e.event_id) for e in events] == [
+        ("snapshot", "17-0"), ("token", "18-0"), ("result", None),
+    ]
+    assert json.loads(events[0].data) == snapshot
+    assert events[1].data == text
+    assert ChatMessageState.model_validate_json(events[2].data).model_dump() == result
+
+
 @pytest.mark.parametrize("name,value", [
     ("stream_unavailable", True),
     ("error", {"code": 4048, "message": "chat_message_not_found"}),

@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import json
 import urllib.parse
+from io import IncrementalNewlineDecoder
 from typing import Any, AsyncGenerator, AsyncIterator, Literal
 
 from .._base import segment, EmooError
@@ -574,6 +575,23 @@ class ChatsAPI:
             await resp.aclose()
 
 
+async def _task_stream_lines(resp) -> AsyncIterator[str]:
+    # httpx.aiter_lines() 还会在 JSON 正文中的 U+2028 等字符处断行。
+    # SSE 只按 CR、LF 和 CRLF 分行，CRLF 可能横跨两个分块。
+    decoder = IncrementalNewlineDecoder(None, translate=True)
+    parts: list[str] = []
+    async for chunk in resp.aiter_text():
+        *lines, tail = decoder.decode(chunk).split("\n")
+        for line in lines:
+            parts.append(line)
+            yield "".join(parts)
+            parts.clear()
+        if tail:
+            parts.append(tail)
+    if parts:
+        yield "".join(parts)
+
+
 async def _stream_events(resp, *, resumable: bool) -> AsyncIterator[tuple[str, str, str | None]]:
     content_type = resp.headers.get("content-type", "")
     if "text/event-stream" not in content_type:
@@ -583,7 +601,8 @@ async def _stream_events(resp, *, resumable: bool) -> AsyncIterator[tuple[str, s
     current_event: str | None = None  # None 表示没有显式 event 字段
     data_lines: list[str] = []
 
-    async for line in resp.aiter_lines():
+    lines = _task_stream_lines(resp) if resumable else resp.aiter_lines()
+    async for line in lines:
         if line == "":
             # 空行 = 事件边界
             if current_event is not None or data_lines:
