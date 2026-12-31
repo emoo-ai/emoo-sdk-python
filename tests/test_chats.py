@@ -17,8 +17,11 @@ from emoo.chats import (
     ApprovalOptionsPage,
     ChatInfo,
     ChatListResult,
+    ChatMessageEvent,
     ChatMessageResult,
+    ChatMessageState,
     ChatStreamEvent,
+    ChatTask,
     ChatsAPI,
 )
 
@@ -208,6 +211,143 @@ async def test_create_title_validation_error() -> None:
 
 
 # --------------------------------------------------------------------------
+# 对话任务
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("options", [
+    pytest.param({}, id="new-chat"),
+    pytest.param({"chat_id": 123, "file_list": ["doc"], "web_search": False}, id="continue"),
+    pytest.param({"ws_agent_key": "agent"}, id="agent"),
+    pytest.param({"web_search": True}, id="web-search"),
+])
+async def test_create_task(options) -> None:
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        create = router.post("/open-api/v1/chat/tasks").respond(
+            json=_envelope({"chat_id": 123, "message_id": 456})
+        )
+        task = await client.chats.create_task("你好", **options)
+        assert task == ChatTask(chat_id=123, message_id=456)
+        assert _body_of(create) == {"query": "你好", **options}
+        assert create.calls.last.request.headers["Emoo-User-Id"] == DEFAULT_USER_ID
+
+
+async def test_create_task_does_not_retry_busy_chat() -> None:
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        create = router.post("/open-api/v1/chat/tasks").respond(json={"code": 4177, "data": None})
+        with pytest.raises(EmooError) as exc:
+            await client.chats.create_task("你好", chat_id=123)
+        assert exc.value.code == 4177 and create.call_count == 1
+
+
+@pytest.mark.parametrize("status,answer,error", [
+    ("pending", None, None),
+    ("running", None, None),
+    ("success", "完整回答", None),
+    ("failed", None, "4015"),
+    ("failed", None, None),
+    ("cancelled", None, None),
+])
+async def test_get_message(status, answer, error) -> None:
+    data = dict(chat_id=123, message_id=456, status=status, complete_response=answer, error_code=error)
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        route = router.get("/open-api/v1/chat/messages/456").respond(json=_envelope(data))
+        message = await client.chats.get_message(456)
+        assert isinstance(message, ChatMessageState)
+        assert message.model_dump() == data
+        assert route.calls.last.request.headers["Emoo-User-Id"] == DEFAULT_USER_ID
+
+
+async def test_stream_message_events_resume_from_snapshot() -> None:
+    headers = {"content-type": "text/event-stream"}
+    snapshot = {"content": "正文", "status": "生成中"}
+    result = dict(chat_id=123, message_id=456, status="success", complete_response="最终正文", error_code=None)
+    first = f': heartbeat\n\ndata: {json.dumps({"snapshot": snapshot, "event_id": "17-0"})}\n\n'
+    second = (
+        'data: {"event_id":"18-0","token":" 续写 "}\n\n'
+        'data: {"status":"结束","event_id":"19-0"}\n\n'
+        f'data: {json.dumps({"result": result})}\n\n'
+        'data: {"done":true}\n\n'
+    )
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        stream = router.get("/open-api/v1/chat/messages/456/stream").mock(side_effect=[
+            httpx.Response(200, headers=headers, text=body) for body in (first, second)
+        ])
+        start, = [e async for e in client.chats.stream_message_events(456)]
+        assert _query_of(stream) == {}
+        assert isinstance(start, ChatMessageEvent)
+        assert start.event_id == "17-0" and start.event == "snapshot"
+        assert json.loads(start.data) == snapshot
+        events = [e async for e in client.chats.stream_message_events(456, after=start.event_id)]
+        assert _query_of(stream) == {"after": "17-0"}
+        assert stream.calls.last.request.headers["Emoo-User-Id"] == DEFAULT_USER_ID
+        assert [(e.event, e.event_id) for e in events] == [
+            ("token", "18-0"), ("status", "19-0"), ("result", None), ("done", None),
+        ]
+        assert events[0].data == " 续写 " and events[1].data == "结束"
+        assert ChatMessageState.model_validate_json(events[2].data).model_dump() == result
+        assert events[3].data == "true"
+
+
+async def test_stream_message_events_preserves_unicode_separators_across_chunks() -> None:
+    text = "第一行\u2028第二行\u2029第三行\u0085第四行"
+    snapshot = {"content": text, "status": "生成中"}
+    result = dict(chat_id=123, message_id=456, status="success", complete_response=text, error_code=None)
+    body = (
+        f'data: {json.dumps({"snapshot": snapshot, "event_id": "17-0"}, ensure_ascii=False)}\r\n\r\n'
+        f'data: {json.dumps({"token": text, "event_id": "18-0"}, ensure_ascii=False)}\n\n'
+        f'data: {json.dumps({"result": result}, ensure_ascii=False)}\r\r'
+    )
+
+    async def chunks():
+        # UTF-8 字符和 CRLF 都可能跨网络分块。
+        for byte in body.encode():
+            yield bytes([byte])
+
+    response = httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=chunks())
+    chats = ChatsAPI(None, AsyncMock(return_value=response))
+    events = [e async for e in chats.stream_message_events(456)]
+    assert [(e.event, e.event_id) for e in events] == [
+        ("snapshot", "17-0"), ("token", "18-0"), ("result", None),
+    ]
+    assert json.loads(events[0].data) == snapshot
+    assert events[1].data == text
+    assert ChatMessageState.model_validate_json(events[2].data).model_dump() == result
+
+
+@pytest.mark.parametrize("name,value", [
+    ("stream_unavailable", True),
+    ("error", {"code": 4048, "message": "chat_message_not_found"}),
+    ("result", dict(chat_id=1, message_id=456, status="cancelled", complete_response=None, error_code=None)),
+])
+async def test_stream_message_events_without_cursor(name, value) -> None:
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        router.get("/open-api/v1/chat/messages/456/stream").respond(
+            headers={"content-type": "text/event-stream"}, text=f"data: {json.dumps({name: value})}\n\n"
+        )
+        event, = [e async for e in client.chats.stream_message_events(456)]
+        assert event.event == name and event.event_id is None
+        assert json.loads(event.data) == value
+
+
+@pytest.mark.parametrize("http_status,code,message", [
+    (200, 4015, "invalid_params"),
+    (200, 4048, "chat_message_not_found"),
+    (401, 4084, "invalid_open_api_user_id"),
+])
+async def test_stream_message_events_rejected_before_stream(http_status, code, message) -> None:
+    async with _client() as client, respx.mock(base_url=BASE_URL) as router:
+        data = {"field": "after"} if code == 4015 else None
+        route = router.get("/open-api/v1/chat/messages/456/stream").respond(
+            http_status, json={"code": code, "message": message, "data": data}
+        )
+        with pytest.raises(EmooError) as exc:
+            await anext(client.chats.stream_message_events(456, after="invalid" if code == 4015 else None))
+        assert exc.value.code == code and exc.value.status_code == http_status
+        assert exc.value.data == data and route.call_count == 1
+
+
+# --------------------------------------------------------------------------
 # ChatsAPI.send_message（stream=false）
 # --------------------------------------------------------------------------
 
@@ -332,11 +472,12 @@ async def test_send_message_surfaces_web_search_refusals(reason) -> None:
 
 
 @pytest.mark.asyncio
-async def test_send_message_rejects_empty_query() -> None:
-    client = _client()
-    with pytest.raises(ValueError):
-        await client.chats.send_message(query="   ")
-    await client.close()
+@pytest.mark.parametrize("method", ["send_message", "create_task"])
+async def test_message_rejects_empty_query(method) -> None:
+    async with _client() as client, respx.mock() as router:
+        with pytest.raises(ValueError, match="query"):
+            await getattr(client.chats, method)(query="   ")
+        assert not router.calls
 
 
 # --------------------------------------------------------------------------
@@ -431,7 +572,7 @@ async def test_stream_message_parses_emoo_json_key_events(trailing_blank) -> Non
         events = [e async for e in client.chats.stream_message(query="x")]
 
     assert [e.event for e in events] == ["status", "message_id", "token", "token", "done"]
-    assert events[0].data == "正在生成"
+    assert events[0].model_dump() == {"event": "status", "data": "正在生成"}
     assert events[1].data == "456"
     assert "".join(e.data for e in events if e.event == "token") == " 中文 第二行\n正文"
     assert json.loads(events[-1].data) is True
@@ -487,6 +628,8 @@ async def test_stream_message_explicit_default_event_keeps_json_payload(event_na
 @pytest.mark.asyncio
 @pytest.mark.parametrize("payload", [
     '{"future_event":"新事件"}',
+    '{"token":"旧事件","event_id":"17-0"}',
+    '{"stream_unavailable":true}',
     '{"token":"正文","done":true}',
     '["token","正文"]',
     '"普通 JSON 字符串"',
@@ -641,8 +784,8 @@ async def test_stream_message_json_error_before_stream() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("download", [False, True])
-async def test_chat_json_read_failure_closes_response(download) -> None:
+@pytest.mark.parametrize("operation", ["download", "legacy", "subscribe"])
+async def test_chat_json_read_failure_closes_response(operation) -> None:
     async def interrupted():
         yield b'{"code":'
         raise httpx.ReadError("interrupted")
@@ -651,19 +794,23 @@ async def test_chat_json_read_failure_closes_response(download) -> None:
                               content=interrupted())
     chats = ChatsAPI(None, AsyncMock(return_value=response))
     with pytest.raises(httpx.ReadError):
-        if download:
+        if operation == "download":
             await chats.download_generated_file("tok_test")
+        elif operation == "subscribe":
+            await anext(chats.stream_message_events(456))
         else:
             await anext(chats.stream_message(query="x"))
     assert response.is_closed
 
 
 @pytest.mark.asyncio
-async def test_stream_message_early_close_releases_response() -> None:
+@pytest.mark.parametrize("subscribe", [False, True])
+async def test_stream_message_early_close_releases_response(subscribe) -> None:
     response = httpx.Response(200, headers={"Content-Type": "text/event-stream"},
                               stream=httpx.ByteStream(b"data: first\n\ndata: second\n\n"))
     chats = ChatsAPI(None, AsyncMock(return_value=response))
-    async with aclosing(chats.stream_message(query="x")) as events:
+    stream = chats.stream_message_events(456) if subscribe else chats.stream_message(query="x")
+    async with aclosing(stream) as events:
         assert (await anext(events)).data == "first"
         assert not response.is_closed
     assert response.is_closed
@@ -730,13 +877,17 @@ async def test_stream_message_injects_emoo_user_id() -> None:
 
 
 @pytest.mark.asyncio
-async def test_stream_message_requires_bound_user() -> None:
-    """没绑 user_id → 直接 raise（越权防护对 stream 路径同样生效）。"""
-    client = Emoo(BASE_URL, "cid", "secret")
-    with pytest.raises(ValueError, match="as_user"):
-        async for _ in client.chats.stream_message(query="x"):
-            pass
-    await client.close()
+@pytest.mark.parametrize("call", [
+    pytest.param(lambda chats: anext(chats.stream_message(query="x")), id="legacy-stream"),
+    pytest.param(lambda chats: chats.create_task("x"), id="create-task"),
+    pytest.param(lambda chats: chats.get_message(456), id="get-message"),
+    pytest.param(lambda chats: anext(chats.stream_message_events(456)), id="subscribe"),
+])
+async def test_chat_requires_bound_user(call) -> None:
+    async with Emoo(BASE_URL, "cid", "secret") as client, respx.mock() as router:
+        with pytest.raises(ValueError, match="as_user"):
+            await call(client.chats)
+        assert not router.calls
 
 
 # --------------------------------------------------------------------------

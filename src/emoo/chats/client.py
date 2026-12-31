@@ -1,9 +1,12 @@
 """emoo 对话能力 API（见 specs）。
 
+对话任务：`create_task` 提交，按回答的 message_id 使用 `get_message` 查询
+或 `stream_message_events` 订阅。
+
 基础端点（v1.2.0）：
 - `GET /chat`：分页查询当前用户对话列表
 - `POST /chat`：创建对话（可指定标题）
-- `POST /chat/messages`：发送消息——按返回类型拆两个方法：
+- `POST /chat/messages`（deprecated）：发送消息——按返回类型拆两个方法：
   - `send_message`（stream=false）→ ChatMessageResult
   - `stream_message`（stream=true）→ AsyncIterator[ChatStreamEvent]
 
@@ -21,7 +24,7 @@ swagger v2.4.0 新增：`send_message` / `stream_message` 的 `web_search`——
 
 服务身份主动推送使用 call("addAgentMessage", body=...)。
 
-stream_message 走 `Emoo._request_stream`（绕过 _handle_response，body 不预读），
+两种 SSE 方法走 `Emoo._request_stream`（绕过 _handle_response，body 不预读），
 response 在异步生成器的 finally 中关闭，提前退出时请用 contextlib.aclosing。
 download_generated_file 同样走 `_request_stream`（二进制响应不进 JSON
 envelope 解析），aread 后 finally aclose。
@@ -34,7 +37,8 @@ from __future__ import annotations
 
 import json
 import urllib.parse
-from typing import Any, AsyncIterator, Literal
+from io import IncrementalNewlineDecoder
+from typing import Any, AsyncGenerator, AsyncIterator, Literal
 
 from .._base import segment, EmooError
 from .types import (
@@ -44,8 +48,11 @@ from .types import (
     ChatHistoryPage,
     ChatInfo,
     ChatListResult,
+    ChatMessageEvent,
     ChatMessageResult,
+    ChatMessageState,
     ChatStreamEvent,
+    ChatTask,
     GeneratedFile,
     ReviseResult,
     ReviseUpdate,
@@ -57,6 +64,7 @@ __all__ = ["ChatsAPI"]
 _CHAT_PATH = "/open-api/v1/chat"
 _CHAT_MESSAGES_PATH = "/open-api/v1/chat/messages"
 _CHAT_STREAM_EVENT_NAMES = {"status", "message_id", "token", "done", "error"}
+_TASK_STREAM_EVENT_NAMES = {"snapshot", "status", "token", "result", "stream_unavailable", "error", "done"}
 
 
 def _require_nonempty_query(query: str) -> None:
@@ -430,6 +438,57 @@ class ChatsAPI:
         return await self._request("POST", f"{_CHAT_PATH}/agent-messages",
                                    json=dict(chat_id=chat_id, **fields))
 
+    async def create_task(
+        self,
+        query: str,
+        *,
+        chat_id: int | None = None,
+        file_list: list[str] | None = None,
+        ws_agent_key: str | None = None,
+        web_search: bool | None = None,
+    ) -> ChatTask:
+        """POST /chat/tasks — 提交一轮对话，受理后立即返回 chat_id 和 message_id。
+
+        省略 chat_id 会新建对话。同一对话已有任务在生成时返回 4177。
+        ws_agent_key 和 web_search 只对本轮生效。第三方智能体不支持的联网
+        设置可能在受理后失败，需查询或订阅最终状态。
+        """
+        body = _build_message_body(
+            query=query,
+            chat_id=chat_id,
+            file_list=file_list,
+            ws_agent_key=ws_agent_key,
+            web_search=web_search,
+        )
+        raw = await self._request("POST", f"{_CHAT_PATH}/tasks", json=body)
+        return ChatTask.model_validate(raw)
+
+    async def get_message(self, message_id: int) -> ChatMessageState:
+        """GET /chat/messages/{message_id} — 查询回答状态，成功时返回完整正文。"""
+        raw = await self._request("GET", f"{_CHAT_MESSAGES_PATH}/{segment(message_id)}")
+        return ChatMessageState.model_validate(raw)
+
+    async def stream_message_events(
+        self, message_id: int, *, after: str | None = None,
+    ) -> AsyncGenerator[ChatMessageEvent, None]:
+        """GET /chat/messages/{message_id}/stream — 订阅已有回答，不会重新提问。
+
+        首次省略 after，续接时传入最后处理的 event_id（如 17-0）。snapshot
+        替换显示的正文和进度，token 追加正文，status 更新进度。result 是最终
+        结果，可能直接到达。stream_unavailable 时改用 get_message 查询。
+        done 仅代表连接结束。建流前的业务错误抛 EmooError，流内错误为 error
+        事件。提前退出用 contextlib.aclosing 关闭流。
+        """
+        resp = await self._stream_request(
+            "GET", f"{_CHAT_MESSAGES_PATH}/{segment(message_id)}/stream",
+            params={"after": after} if after is not None else None,
+        )
+        try:
+            async for event, data, event_id in _stream_events(resp, resumable=True):
+                yield ChatMessageEvent(event=event, data=data, event_id=event_id)
+        finally:
+            await resp.aclose()
+
     async def send_message(
         self,
         query: str,
@@ -440,6 +499,9 @@ class ChatsAPI:
         web_search: bool | None = None,
     ) -> ChatMessageResult:
         """POST /chat/messages (stream=false) — 一次性返回 AI 完整回答。
+
+        deprecated：此接口将在对话任务接口正式发布六个月后下线。
+        请改用 create_task 提交、get_message 查询。
 
         `query` 必填非空；`chat_id` 不传则后端创建新对话；
         `file_list` 最多 10 个 file_key（由后端校验）。
@@ -452,7 +514,6 @@ class ChatsAPI:
         OAuth Client 工作区）；4015 invalid_params（data.reason=
         web_search_not_enabled / web_search_unsupported_by_agent）。
         """
-        _require_nonempty_query(query)
         body = _build_message_body(
             query=query,
             chat_id=chat_id,
@@ -475,6 +536,9 @@ class ChatsAPI:
     ) -> AsyncIterator[ChatStreamEvent]:
         """POST /chat/messages (stream=true) — SSE 流式返回。
 
+        deprecated：此接口将在对话任务接口正式发布六个月后下线。
+        请改用 create_task 提交、stream_message_events 订阅。
+
         async for event in emoo.chats.stream_message(query=...):
             if event.event == "token":
                 print(event.data, end="")
@@ -493,7 +557,6 @@ class ChatsAPI:
 
         提前停止消费时，用 `contextlib.aclosing` 及时关闭流。
         """
-        _require_nonempty_query(query)
         body = _build_message_body(
             query=query,
             chat_id=chat_id,
@@ -506,54 +569,79 @@ class ChatsAPI:
             "POST", _CHAT_MESSAGES_PATH, json=body
         )
         try:
-            content_type = resp.headers.get("content-type", "")
-            if "text/event-stream" not in content_type:
-                # emoo 在 stream 开始前用 application/json 拒绝（HTTP 200 + envelope）
-                raise await _emoo_error_from_stream(resp, content_type)
-
-            current_event: str | None = None  # None 表示没有显式 event 字段
-            data_lines: list[str] = []
-
-            async for line in resp.aiter_lines():
-                if line == "":
-                    # 空行 = 事件边界
-                    if current_event is not None or data_lines:
-                        yield _parse_stream_event(current_event, "\n".join(data_lines))
-                    current_event = None
-                    data_lines = []
-                    continue
-                if line.startswith(":"):
-                    continue  # SSE 注释
-                if line.startswith("event:"):
-                    current_event = line[len("event:"):].strip() or "message"
-                elif line == "data":
-                    data_lines.append("")
-                elif line.startswith("data:"):
-                    # SSE 冒号后仅第一个 ASCII 空格是分隔符，其余空白属于正文。
-                    data_lines.append(line[len("data:"):].removeprefix(" "))
-                # id: / retry: 等其他字段忽略
-            # 流末尾若缓冲还有内容（最后一个事件后无空行收尾），flush 一次
-            if current_event is not None or data_lines:
-                yield _parse_stream_event(current_event, "\n".join(data_lines))
+            async for event, data, _ in _stream_events(resp, resumable=False):
+                yield ChatStreamEvent(event=event, data=data)
         finally:
             await resp.aclose()
 
 
-def _parse_stream_event(event: str | None, data: str) -> ChatStreamEvent:
+async def _task_stream_lines(resp) -> AsyncIterator[str]:
+    # httpx.aiter_lines() 还会在 JSON 正文中的 U+2028 等字符处断行。
+    # SSE 只按 CR、LF 和 CRLF 分行，CRLF 可能横跨两个分块。
+    decoder = IncrementalNewlineDecoder(None, translate=True)
+    parts: list[str] = []
+    async for chunk in resp.aiter_text():
+        *lines, tail = decoder.decode(chunk).split("\n")
+        for line in lines:
+            parts.append(line)
+            yield "".join(parts)
+            parts.clear()
+        if tail:
+            parts.append(tail)
+    if parts:
+        yield "".join(parts)
+
+
+async def _stream_events(resp, *, resumable: bool) -> AsyncIterator[tuple[str, str, str | None]]:
+    content_type = resp.headers.get("content-type", "")
+    if "text/event-stream" not in content_type:
+        # emoo 在 stream 开始前用 application/json 拒绝（HTTP 200 + envelope）
+        raise await _emoo_error_from_stream(resp, content_type)
+
+    current_event: str | None = None  # None 表示没有显式 event 字段
+    data_lines: list[str] = []
+
+    lines = _task_stream_lines(resp) if resumable else resp.aiter_lines()
+    async for line in lines:
+        if line == "":
+            # 空行 = 事件边界
+            if current_event is not None or data_lines:
+                yield _parse_stream_event(current_event, "\n".join(data_lines), resumable)
+            current_event = None
+            data_lines = []
+            continue
+        if line.startswith(":"):
+            continue  # SSE 注释
+        if line.startswith("event:"):
+            current_event = line[len("event:"):].strip() or "message"
+        elif line == "data":
+            data_lines.append("")
+        elif line.startswith("data:"):
+            # SSE 冒号后仅第一个 ASCII 空格是分隔符，其余空白属于正文。
+            data_lines.append(line[len("data:"):].removeprefix(" "))
+        # id: / retry: 等其他字段忽略
+    # 流末尾若缓冲还有内容（最后一个事件后无空行收尾），flush 一次
+    if current_event is not None or data_lines:
+        yield _parse_stream_event(current_event, "\n".join(data_lines), resumable)
+
+
+def _parse_stream_event(
+    event: str | None, data: str, resumable: bool,
+) -> tuple[str, str, str | None]:
     if event is None:
         try:
             payload = json.loads(data)
         except json.JSONDecodeError:
-            pass
-        else:
-            if isinstance(payload, dict) and len(payload) == 1:
+            payload = None
+        if isinstance(payload, dict):
+            event_id = payload.pop("event_id", None) if resumable else None
+            names = _TASK_STREAM_EVENT_NAMES if resumable else _CHAT_STREAM_EVENT_NAMES
+            if len(payload) == 1 and (event_id is None or isinstance(event_id, str)):
                 name, value = next(iter(payload.items()))
-                if name in _CHAT_STREAM_EVENT_NAMES:
-                    return ChatStreamEvent(
-                        event=name,
-                        data=value if isinstance(value, str) else json.dumps(value, ensure_ascii=False),
-                    )
-    return ChatStreamEvent(event=event or "message", data=data)
+                if name in names:
+                    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                    return name, text, event_id
+    return event or "message", data, None
 
 
 def _build_message_body(
@@ -563,18 +651,21 @@ def _build_message_body(
     file_list: list[str] | None,
     ws_agent_key: str | None,
     web_search: bool | None,
-    stream: bool,
+    stream: bool | None = None,
 ) -> dict[str, Any]:
-    """按 AddChatMessageRequest 拼 body，未指定的可选字段不发送。
+    """构造消息请求。仅旧接口传 stream，未指定的可选字段不发送。
 
     `web_search`（契约 v2.4.0）是三态，所以不传和 False 必须区分开：True 允许本轮
     联网并明确告知模型可用网页资料，False 禁止，不传（None）沿用现状由模型按问题
-    判断。emoo 侧两种拒收都是 4015 invalid_params + data.reason：工作区或平台总
+    判断。旧接口的两种拒收都是 4015 invalid_params + data.reason：工作区或平台总
     开关没开联网却传 True → web_search_not_enabled；本轮由第三方智能体（非内置
     助手）接管 → web_search_unsupported_by_agent，因为那一轮联网与否不由 emoo 决定。
     会话里用户说过「不要联网」这类持续指令时，该指令仍然优先。
     """
-    body: dict[str, Any] = {"query": query, "stream": stream}
+    _require_nonempty_query(query)
+    body: dict[str, Any] = {"query": query}
+    if stream is not None:
+        body["stream"] = stream
     if chat_id is not None:
         body["chat_id"] = chat_id
     if file_list is not None:

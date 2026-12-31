@@ -1,6 +1,8 @@
 """emoo 对话相关 DTO（见 specs）。
 
-`POST /chat/messages` 有两种返回形态——`stream=false`（JSON 一次性）与
+新对话用 `create_task` 提交，再用 `get_message` 查询或 `stream_message_events` 订阅。
+
+旧版 `POST /chat/messages` 有两种返回形态——`stream=false`（JSON 一次性）与
 `stream=true`（SSE 流）。客户端按返回类型拆成两个方法：
 - `ChatsAPI.send_message` → ChatMessageResult
 - `ChatsAPI.stream_message` → AsyncIterator[ChatStreamEvent]
@@ -11,13 +13,16 @@ message_id 是整数串，status/error 可是 JSON，caller 按事件类型自�
 """
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field
 
 __all__ = [
     "ChatInfo",
     "ChatListResult",
+    "ChatTask",
+    "ChatMessageState",
+    "ChatMessageEvent",
     "ChatMessageResult",
     "ChatStreamEvent",
     "ChatMessage",
@@ -57,6 +62,21 @@ class ChatListResult(BaseModel):
     results: list[ChatInfo]
 
 
+class ChatTask(BaseModel):
+    """对话任务已受理。用回答的 message_id 查询或订阅。"""
+
+    chat_id: int
+    message_id: int
+
+
+class ChatMessageState(ChatTask):
+    """仅 success 返回完整回答。failed 时 error_code 可能包含公开错误码。"""
+
+    status: Literal["pending", "running", "success", "failed", "cancelled"]
+    complete_response: str | None
+    error_code: str | None
+
+
 class ChatMessageResult(BaseModel):
     """非流式消息响应（stream=false）。"""
 
@@ -81,6 +101,16 @@ class ChatStreamEvent(BaseModel):
 
     event: str
     data: str
+
+
+class ChatMessageEvent(ChatStreamEvent):
+    """任务订阅事件。用最后处理的 event_id 续接，未携带游标的事件不更新它。
+
+    snapshot 和 result 的 data 为 JSON 字符串。前者替换显示内容和进度，
+    后者可用 ChatMessageState.model_validate_json 解析。
+    """
+
+    event_id: str | None = None
 
 
 # --------------------------------------------------------------------------
