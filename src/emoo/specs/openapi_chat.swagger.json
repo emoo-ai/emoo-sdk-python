@@ -570,7 +570,7 @@
         "tags": ["对话能力"],
         "summary": "提交对话任务",
         "operationId": "createChatTask",
-        "description": "创建本轮消息并提交后台生成任务，立即返回会话 ID 和助手消息 ID。无需等待回答，不接受 stream 或 async。后续用 message_id 查询或订阅，断线不要重新提交问题。沿用对话接口的用户身份要求。",
+        "description": "创建本轮消息并提交后台生成任务，立即返回会话 ID 和助手消息 ID。无需等待回答，不接受 stream 或 async。首次提交未收到响应时，若已传 client_request_id，可用原请求 ID 和相同参数重试。拿到 message_id 后用它查询或订阅，断线无需重新提交。沿用对话接口的用户身份要求。",
         "requestBody": {
           "required": true,
           "content": {
